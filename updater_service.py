@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -11,6 +12,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.error import HTTPError
+from urllib.parse import unquote
 from urllib.request import Request, urlopen
 
 
@@ -77,6 +79,70 @@ def _get_json(url: str, timeout: int = 12) -> Any:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _get_text(url: str, timeout: int = 12) -> tuple[str, str]:
+    req = Request(
+        url,
+        headers={
+            "User-Agent": f"Mozilla/5.0 NeoLauncher/{APP_VERSION}",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        },
+    )
+    with urlopen(req, timeout=timeout) as resp:
+        return resp.geturl(), resp.read().decode("utf-8", errors="replace")
+
+
+def _strip_html(raw: str) -> str:
+    txt = re.sub(r"<br\s*/?>", "\n", raw, flags=re.IGNORECASE)
+    txt = re.sub(r"</p\s*>", "\n", txt, flags=re.IGNORECASE)
+    txt = re.sub(r"<[^>]+>", "", txt)
+    txt = html.unescape(txt)
+    lines = [line.strip() for line in txt.splitlines()]
+    return "\n".join(line for line in lines if line)
+
+
+def _fetch_latest_release_web(repo: str) -> Optional[dict[str, Any]]:
+    """Fallback to github.com HTML endpoints when api.github.com rate-limits anonymous IPs."""
+    final_url, body = _get_text(f"https://github.com/{repo}/releases/latest")
+    m_tag = re.search(r"/releases/tag/([^/?#]+)", final_url)
+    tag = unquote(m_tag.group(1)) if m_tag else ""
+    if not tag:
+        _, rels_html = _get_text(f"https://github.com/{repo}/releases")
+        m_rel = re.search(rf'href="/{re.escape(repo)}/releases/tag/([^"/?#]+)"', rels_html)
+        if not m_rel:
+            return None
+        tag = unquote(m_rel.group(1))
+        final_url, body = _get_text(f"https://github.com/{repo}/releases/tag/{tag}")
+
+    assets: list[dict[str, str]] = []
+    seen_urls: set[str] = set()
+    try:
+        _, assets_html = _get_text(f"https://github.com/{repo}/releases/expanded_assets/{tag}")
+    except Exception:
+        assets_html = body
+
+    pattern = rf'href="(/{re.escape(repo)}/releases/download/[^"]+/([^"/?#]+))"'
+    for rel_href, fname in re.findall(pattern, assets_html):
+        dl_url = f"https://github.com{rel_href}"
+        if dl_url in seen_urls:
+            continue
+        seen_urls.add(dl_url)
+        assets.append({"name": unquote(fname), "browser_download_url": dl_url})
+
+    notes = ""
+    m_notes = re.search(r'<div[^>]*class="[^"]*markdown-body[^"]*"[^>]*>(.*?)</div>', body, flags=re.DOTALL)
+    if m_notes:
+        notes = _strip_html(m_notes.group(1))
+
+    return {
+        "tag_name": tag,
+        "name": tag,
+        "body": notes,
+        "html_url": final_url if "/releases/tag/" in final_url else f"https://github.com/{repo}/releases/tag/{tag}",
+        "zipball_url": f"https://github.com/{repo}/archive/refs/tags/{tag}.zip",
+        "assets": assets,
+    }
+
+
 def check_github_update(
     repo_input: str,
     current_version: str = APP_VERSION,
@@ -88,24 +154,38 @@ def check_github_update(
 
     base = api_base.rstrip("/")
     release: Optional[dict[str, Any]] = None
+    is_default_github = base == "https://api.github.com"
 
     try:
         release = _get_json(f"{base}/repos/{repo}/releases/latest")
     except HTTPError as exc:
         if exc.code == 404:
-            # Try releases list (in case only prerelease exists)
             try:
                 rels = _get_json(f"{base}/repos/{repo}/releases?per_page=1")
                 if isinstance(rels, list) and rels:
                     release = rels[0]
             except Exception:
                 pass
-            if release is None:
+        elif is_default_github and exc.code in (403, 429, 500, 502, 503):
+            try:
+                release = _fetch_latest_release_web(repo)
+            except Exception:
+                release = None
+        if release is None:
+            if exc.code == 404:
                 return {"ok": False, "error": f"В репозитории {repo} пока нет релизов (Releases)."}
-        else:
             return {"ok": False, "error": f"Ошибка GitHub API ({exc.code})"}
     except Exception as exc:
-        return {"ok": False, "error": f"Не удалось проверить обновления: {exc}"}
+        if is_default_github:
+            try:
+                release = _fetch_latest_release_web(repo)
+            except Exception:
+                release = None
+        if release is None:
+            return {"ok": False, "error": f"Не удалось проверить обновления: {exc}"}
+
+    if release is None:
+        return {"ok": False, "error": f"В репозитории {repo} пока нет релизов (Releases)."}
 
     tag = str(release.get("tag_name") or release.get("name") or "").strip()
     if not tag:
@@ -124,7 +204,13 @@ def check_github_update(
         dl = str(a.get("browser_download_url") or "")
         if not dl:
             continue
-        if is_frozen and aname.endswith(".zip") and ("portable" in aname or "neolauncher" in aname) and "installer" not in aname:
+        if (
+            is_frozen
+            and aname.endswith(".zip")
+            and ("portable" in aname or "win" in aname or "exe" in aname)
+            and "installer" not in aname
+            and "app" not in aname
+        ):
             chosen_url = dl
             chosen_kind = "exe_zip"
             chosen_name = a["name"]
