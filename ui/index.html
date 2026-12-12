@@ -61,6 +61,10 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L15 8l6 1-4.5 4.2L17.6 20 12 16.8 6.4 20l1.1-6.8L3 9l6-1z"/></svg>
             <span data-i18n="navCurseForge">CurseForge Моды</span>
           </button>
+          <button class="nav-item" data-view="modpacks">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l9 4.5v11L12 22l-9-4.5v-11L12 2z"/><path d="M12 22v-11"/><path d="M21 6.5L12 11 3 6.5"/></svg>
+            <span data-i18n="navModpacks">CurseForge Модпаки</span>
+          </button>
           <button class="nav-item" data-view="content">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
             <span data-i18n="navContent">Моды и миры</span>
@@ -82,7 +86,7 @@
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
             <span data-i18n="openFolder">Папка игры</span>
           </button>
-          <div class="version-foot" id="appVersionTag">NeoLauncher v1.2.0</div>
+          <div class="version-foot" id="appVersionTag">NeoLauncher v1.3.0</div>
         </div>
       </aside>
 
@@ -242,6 +246,67 @@
             <button class="ghost-btn" id="cfPrevBtn" disabled>← Назад</button>
             <span class="muted-text" id="cfPageLabel">Страница 1</span>
             <button class="ghost-btn" id="cfNextBtn">Вперёд →</button>
+          </div>
+        </section>
+
+        <!-- VIEW: CURSEFORGE MODPACKS -->
+        <section class="view" id="view-modpacks">
+          <div class="view-header">
+            <div>
+              <h2 data-i18n="mpTitle">CurseForge — Готовые модпаки</h2>
+              <p class="muted-text" data-i18n="mpDesc">Установка готовых сборок с загрузчиком, модами и конфигами в один клик</p>
+            </div>
+            <form class="cf-search-bar" id="mpSearchForm">
+              <div class="search-wrap">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+                <input type="text" id="mpSearchInput" placeholder="All the Mods, RLCraft, Prominence, DawnCraft..." />
+              </div>
+              <button type="submit" class="primary-btn" id="mpSearchBtn" data-i18n="searchBtn">Найти</button>
+            </form>
+          </div>
+
+          <div class="cf-toolbar glass-panel">
+            <div class="cf-filters-row">
+              <div class="cf-filter-field">
+                <label data-i18n="cfMcVersion">Версия Minecraft</label>
+                <select class="text-input" id="mpMcVersionSelect">
+                  <option value="">Любая версия</option>
+                  <option value="1.21.1">1.21.1</option>
+                  <option value="1.20.1">1.20.1</option>
+                </select>
+              </div>
+              <div class="cf-filter-field">
+                <label data-i18n="cfLoader">Загрузчик</label>
+                <select class="text-input" id="mpLoaderSelect">
+                  <option value="">Любой</option>
+                  <option value="forge">Forge</option>
+                  <option value="fabric">Fabric</option>
+                  <option value="neoforge">NeoForge</option>
+                  <option value="quilt">Quilt</option>
+                </select>
+              </div>
+              <div class="cf-filter-field">
+                <label data-i18n="cfSort">Сортировка</label>
+                <select class="text-input" id="mpSortSelect">
+                  <option value="2">Популярные</option>
+                  <option value="6">По скачиваниям</option>
+                  <option value="3">Недавно обновлённые</option>
+                </select>
+              </div>
+              <div class="cf-filter-field cf-target-field" style="align-items:flex-end; justify-content:flex-end;">
+                <button type="button" class="ghost-btn installed-pill-btn" id="mpInstalledSummaryBtn" title="Открыть установленные сборки">
+                  ✓ Установлено модпаков: <span id="mpInstalledCount">0</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="cf-grid" id="modpacksGrid"></div>
+
+          <div class="cf-pagination" id="mpPaginationBar">
+            <button class="ghost-btn" id="mpPrevBtn" disabled>← Назад</button>
+            <span class="muted-text" id="mpPageLabel">Страница 1</span>
+            <button class="ghost-btn" id="mpNextBtn">Вперёд →</button>
           </div>
         </section>
 

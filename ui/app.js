@@ -19,10 +19,15 @@ const state = {
   cfIndex: 0,
   cfClassId: 6,
   cfLoadedOnce: false,
+  mpPacks: [],
+  mpIndex: 0,
+  mpLoadedOnce: false,
+  installedModpacks: {},
+  cfFilesMode: "mods",
   cfBusy: false,
   editingVersionId: "",
   installedCf: { cfIds: [], cfFileIds: {}, modIds: [], fileTokens: [], items: [] },
-  appVersion: "1.2.0",
+  appVersion: "1.3.0",
   latestUpdate: null,
   updateManualTriggered: false,
 };
@@ -33,6 +38,7 @@ const I18N = {
     navPlay: "Играть",
     navVersions: "Сборки и версии",
     navCurseForge: "CurseForge Моды",
+    navModpacks: "CurseForge Модпаки",
     navContent: "Моды и миры",
     navConsole: "Консоль",
     navSettings: "Настройки",
@@ -55,6 +61,8 @@ const I18N = {
     createModpackBtn: "+ Создать сборку",
     cfTitle: "CurseForge — Установка модов",
     cfDesc: "Прямой поиск и установка модов с автоматическим созданием сборки",
+    mpTitle: "CurseForge — Готовые модпаки",
+    mpDesc: "Установка готовых сборок с загрузчиком, модами и конфигами в один клик",
     searchBtn: "Найти",
     cfMcVersion: "Версия Minecraft",
     cfLoader: "Загрузчик",
@@ -101,6 +109,7 @@ const I18N = {
     navPlay: "Play",
     navVersions: "Modpacks & Versions",
     navCurseForge: "CurseForge Mods",
+    navModpacks: "CurseForge Modpacks",
     navContent: "Mods & Worlds",
     navConsole: "Console",
     navSettings: "Settings",
@@ -123,6 +132,8 @@ const I18N = {
     createModpackBtn: "+ Create Modpack",
     cfTitle: "CurseForge — Mod Installer",
     cfDesc: "Direct mod installation with automatic version & loader setup",
+    mpTitle: "CurseForge — Modpacks",
+    mpDesc: "One-click installation of complete CurseForge modpacks with loader, mods, and configs",
     searchBtn: "Search",
     cfMcVersion: "Minecraft Version",
     cfLoader: "Modloader",
@@ -279,6 +290,17 @@ function switchView(viewName) {
         runCfSearch(0);
       } else {
         renderCfModsGrid();
+      }
+    });
+  }
+  if (viewName === "modpacks") {
+    refreshInstalledModpacks(() => {
+      if (!state.mpLoadedOnce) {
+        state.mpLoadedOnce = true;
+        bridge?.getMcReleaseVersions();
+        runModpackSearch(0);
+      } else {
+        renderModpacksGrid();
       }
     });
   }
@@ -725,6 +747,13 @@ function populateMcVersionDropdowns() {
     evSel.innerHTML = all.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
     if (all.includes(curEv)) evSel.value = curEv;
   }
+
+  const mpSel = document.getElementById("mpMcVersionSelect");
+  if (mpSel) {
+    const curMp = mpSel.value || "";
+    mpSel.innerHTML = `<option value="">Любая версия</option>` + all.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+    mpSel.value = curMp === "" || all.includes(curMp) ? curMp : "";
+  }
 }
 
 function applyInstalledCfPayload(data) {
@@ -928,6 +957,7 @@ function renderCfModsGrid() {
     }
     card.querySelector('[data-act="files"]').onclick = () => {
       const t = resolveInstallTarget();
+      state.cfFilesMode = "mods";
       document.getElementById("cfFilesModalTitle").textContent = `${m.name} (${t.mcVer})`;
       document.getElementById("cfFilesList").innerHTML = `<div class="empty-hint">Загрузка списка файлов...</div>`;
       document.getElementById("cfFilesModal").classList.remove("hidden");
@@ -940,6 +970,112 @@ function renderCfModsGrid() {
   document.getElementById("cfPageLabel").textContent = `Страница ${page}`;
   document.getElementById("cfPrevBtn").disabled = state.cfIndex <= 0;
   document.getElementById("cfNextBtn").disabled = state.cfMods.length < 24;
+}
+
+function refreshInstalledModpacks(cb) {
+  if (!bridge) {
+    if (cb) cb();
+    return;
+  }
+  bridge.getInstalledModpacks((raw) => {
+    try {
+      const res = JSON.parse(raw);
+      if (res.ok && res.byModId) {
+        state.installedModpacks = res.byModId;
+      }
+    } catch (_) {}
+    const cntEl = document.getElementById("mpInstalledCount");
+    if (cntEl) cntEl.textContent = Object.keys(state.installedModpacks || {}).length;
+    if (cb) cb();
+  });
+}
+
+function runModpackSearch(index = 0) {
+  if (!bridge) return;
+  state.mpIndex = Math.max(0, index);
+  const grid = document.getElementById("modpacksGrid");
+  grid.innerHTML = `<div class="empty-hint">Загрузка каталога модпаков CurseForge...</div>`;
+
+  const query = document.getElementById("mpSearchInput").value.trim();
+  const mcVer = document.getElementById("mpMcVersionSelect").value;
+  const loader = document.getElementById("mpLoaderSelect").value;
+  const sortField = Number(document.getElementById("mpSortSelect").value) || 2;
+  bridge.searchCurseForge(query, mcVer, loader, sortField, state.mpIndex, 4471);
+}
+
+function renderModpacksGrid() {
+  const grid = document.getElementById("modpacksGrid");
+  if (!grid) return;
+  grid.innerHTML = "";
+  const cntEl = document.getElementById("mpInstalledCount");
+  if (cntEl) cntEl.textContent = Object.keys(state.installedModpacks || {}).length;
+
+  if (!state.mpPacks.length) {
+    grid.innerHTML = `<div class="empty-hint">По вашему запросу модпаки не найдены</div>`;
+    return;
+  }
+  state.mpPacks.forEach((m) => {
+    const card = document.createElement("div");
+    card.className = "cf-card";
+    const installedEntry = (state.installedModpacks || {})[String(m.id)] || null;
+    const isInstalled = !!(installedEntry && state.versions.some((v) => v.id === installedEntry.profileName));
+    const loaderTags = (m.loaders || []).slice(0, 2).map((l) => `<span class="ver-tag">${esc(l)}</span>`).join("");
+    const verTags = (m.versions || []).slice(0, 2).map((v) => `<span class="ver-tag">MC ${esc(v)}</span>`).join("");
+    card.innerHTML = `
+      <div class="cf-card-head">
+        <img class="cf-logo" src="${esc(m.logoUrl || "../assets/icon.svg")}" alt="" />
+        <div class="cf-meta">
+          <div class="cf-title" title="${esc(m.name)}">${esc(m.name)}</div>
+          <div class="cf-author">${esc(m.authors || "CurseForge")} • ↓ ${formatDownloads(m.downloadCount)}</div>
+        </div>
+      </div>
+      <div class="cf-summary">${esc(m.summary)}</div>
+      <div class="ver-tags">${loaderTags}${verTags}${isInstalled ? `<span class="ver-tag">✓ ${esc(installedEntry.profileName)}</span>` : ""}</div>
+      <div class="cf-card-footer">
+        <button class="ghost-btn" data-act="files">Версии</button>
+        ${
+          isInstalled
+            ? `<button class="installed-btn" data-act="installed" disabled>✓ Установлено</button><button class="primary-btn" style="flex:1" data-act="open">Играть</button>`
+            : `<button class="primary-btn" style="flex:1" data-act="install" ${state.cfBusy ? "disabled" : ""}>Установить сборку</button>`
+        }
+      </div>
+    `;
+    const installBtn = card.querySelector('[data-act="install"]');
+    if (installBtn && !isInstalled) {
+      installBtn.onclick = () => {
+        if (state.cfBusy) return;
+        const mcVer = document.getElementById("mpMcVersionSelect").value;
+        const loader = document.getElementById("mpLoaderSelect").value;
+        state.cfBusy = true;
+        renderModpacksGrid();
+        document.getElementById("progressText").textContent = `Подготовка модпака ${m.name}...`;
+        bridge.installCurseForgeModpack(m.id, 0, m.name, mcVer, loader);
+      };
+    }
+    const openBtn = card.querySelector('[data-act="open"]');
+    if (openBtn && isInstalled) {
+      openBtn.onclick = () => {
+        selectVersion(installedEntry.profileName);
+        switchView("play");
+        toast(`Выбран модпак «${installedEntry.profileName}»`);
+      };
+    }
+    card.querySelector('[data-act="files"]').onclick = () => {
+      const mcVer = document.getElementById("mpMcVersionSelect").value;
+      const loader = document.getElementById("mpLoaderSelect").value;
+      state.cfFilesMode = "modpacks";
+      document.getElementById("cfFilesModalTitle").textContent = `${m.name} — версии модпака`;
+      document.getElementById("cfFilesList").innerHTML = `<div class="empty-hint">Загрузка версий модпака...</div>`;
+      document.getElementById("cfFilesModal").classList.remove("hidden");
+      bridge.getCurseForgeFiles(m.id, mcVer, loader, 4471);
+    };
+    grid.appendChild(card);
+  });
+
+  const page = Math.floor(state.mpIndex / 24) + 1;
+  document.getElementById("mpPageLabel").textContent = `Страница ${page}`;
+  document.getElementById("mpPrevBtn").disabled = state.mpIndex <= 0;
+  document.getElementById("mpNextBtn").disabled = state.mpPacks.length < 24;
 }
 
 function openCreateProfileModal() {
@@ -1305,6 +1441,29 @@ function wireEvents() {
     };
   });
 
+  // Modpacks Search, Filters & Pagination
+  document.getElementById("mpSearchForm").onsubmit = (e) => {
+    e.preventDefault();
+    runModpackSearch(0);
+  };
+  document.getElementById("mpMcVersionSelect").onchange = () => runModpackSearch(0);
+  document.getElementById("mpLoaderSelect").onchange = () => runModpackSearch(0);
+  document.getElementById("mpSortSelect").onchange = () => runModpackSearch(0);
+  document.getElementById("mpPrevBtn").onclick = () => {
+    if (state.mpIndex >= 24) runModpackSearch(state.mpIndex - 24);
+  };
+  document.getElementById("mpNextBtn").onclick = () => {
+    runModpackSearch(state.mpIndex + 24);
+  };
+  document.getElementById("mpInstalledSummaryBtn").onclick = () => {
+    state.versionFilter = "modpack";
+    document.querySelectorAll("#versionFilterTabs .filter-pill").forEach((p) => {
+      p.classList.toggle("active", p.dataset.filter === "modpack");
+    });
+    renderVersionsGrid();
+    switchView("versions");
+  };
+
   // Edit Version Modal
   document.getElementById("closeEditVersionBtn").onclick = () => {
     document.getElementById("editVersionModal").classList.add("hidden");
@@ -1496,12 +1655,19 @@ function initBridge() {
 
     bridge.cfSearchResult.connect((raw) => {
       const res = JSON.parse(raw);
+      const isModpacks = Number(res.classId) === 4471;
       if (!res.ok) {
-        document.getElementById("cfModsGrid").innerHTML = `<div class="empty-hint">Ошибка CurseForge: ${esc(res.error)}</div>`;
+        const targetGrid = document.getElementById(isModpacks ? "modpacksGrid" : "cfModsGrid");
+        if (targetGrid) targetGrid.innerHTML = `<div class="empty-hint">Ошибка CurseForge: ${esc(res.error)}</div>`;
         return;
       }
-      state.cfMods = res.mods || [];
-      renderCfModsGrid();
+      if (isModpacks) {
+        state.mpPacks = res.mods || [];
+        renderModpacksGrid();
+      } else {
+        state.cfMods = res.mods || [];
+        renderCfModsGrid();
+      }
     });
 
     bridge.cfFilesResult.connect((raw) => {
@@ -1517,7 +1683,10 @@ function initBridge() {
         return;
       }
       list.innerHTML = "";
-      const installedFid = Number(state.installedCf.cfFileIds[String(res.modId)] || 0);
+      const isPackFiles = Number(res.classId) === 4471 || state.cfFilesMode === "modpacks";
+      const installedFid = isPackFiles
+        ? Number((state.installedModpacks[String(res.modId)] || {}).fileId || 0)
+        : Number(state.installedCf.cfFileIds[String(res.modId)] || 0);
       files.slice(0, 15).forEach((f) => {
         const row = document.createElement("div");
         row.className = "cf-file-row";
@@ -1531,16 +1700,25 @@ function initBridge() {
           ${
             isThisFile
               ? `<button class="installed-btn" disabled>✓ Установлено</button>`
-              : `<button class="primary-btn">Установить</button>`
+              : `<button class="primary-btn">${isPackFiles ? "Установить сборку" : "Установить"}</button>`
           }
         `;
         if (!isThisFile) {
           row.querySelector("button").onclick = () => {
-            const t = resolveInstallTarget();
             state.cfBusy = true;
             document.getElementById("cfFilesModal").classList.add("hidden");
-            renderCfModsGrid();
-            bridge.installCurseForgeMod(t.profileName, res.modId, f.id, t.mcVer, t.loader, t.autoCreate, state.cfClassId);
+            if (isPackFiles) {
+              const pack = state.mpPacks.find((p) => Number(p.id) === Number(res.modId));
+              const packName = pack ? pack.name : "";
+              const mcVer = document.getElementById("mpMcVersionSelect").value;
+              const loader = document.getElementById("mpLoaderSelect").value;
+              renderModpacksGrid();
+              bridge.installCurseForgeModpack(res.modId, f.id, packName, mcVer, loader);
+            } else {
+              const t = resolveInstallTarget();
+              renderCfModsGrid();
+              bridge.installCurseForgeMod(t.profileName, res.modId, f.id, t.mcVer, t.loader, t.autoCreate, state.cfClassId);
+            }
           };
         }
         list.appendChild(row);
@@ -1590,6 +1768,29 @@ function initBridge() {
       renderVersionsGrid();
       renderHeroAndDock();
       toast(`Установлено в «${res.profileName}»: ${(res.installedFiles || []).join(", ")}`);
+    });
+
+    bridge.cfModpackInstallFinished.connect((raw) => {
+      state.cfBusy = false;
+      const res = JSON.parse(raw);
+      if (!res.ok) {
+        renderModpacksGrid();
+        document.getElementById("progressText").textContent = "Ошибка установки модпака";
+        document.getElementById("progressFill").style.width = "0%";
+        document.getElementById("progressPct").textContent = "";
+        toast(res.error || "Ошибка установки модпака", true);
+        return;
+      }
+      state.versions = res.versions || state.versions;
+      state.selectedVersion = res.profileName;
+      if (res.installedModpacks?.byModId) {
+        state.installedModpacks = res.installedModpacks.byModId;
+      }
+      populateCfTargetSelect();
+      renderModpacksGrid();
+      renderVersionsGrid();
+      renderHeroAndDock();
+      toast(`Модпак «${res.profileName}» установлен (${res.installedCount || 0} файлов)!`);
     });
 
     bridge.versionUpdated.connect((raw) => {
