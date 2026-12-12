@@ -6,7 +6,9 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import urlencode
@@ -267,7 +269,7 @@ def search_curseforge_mods(
         params["searchFilter"] = query.strip()
     if mc_version.strip():
         params["gameVersion"] = mc_version.strip()
-    loader_id = LOADER_TO_CF_ID.get(mod_loader.lower().strip()) if int(class_id or 6) == 6 else None
+    loader_id = LOADER_TO_CF_ID.get(mod_loader.lower().strip()) if int(class_id or 6) in (6, 4471) else None
     if loader_id:
         params["modLoaderType"] = loader_id
 
@@ -317,7 +319,7 @@ def get_mod_files(
     params: dict[str, Any] = {"pageSize": page_size}
     if mc_version.strip():
         params["gameVersion"] = mc_version.strip()
-    loader_id = LOADER_TO_CF_ID.get(mod_loader.lower().strip()) if int(class_id or 6) == 6 else None
+    loader_id = LOADER_TO_CF_ID.get(mod_loader.lower().strip()) if int(class_id or 6) in (6, 4471) else None
     if loader_id:
         params["modLoaderType"] = loader_id
 
@@ -326,7 +328,7 @@ def get_mod_files(
     files = raw.get("data", [])
 
     # Fallback: if loader filter returned nothing (common for Quilt -> Fabric compatibility)
-    if not files and int(class_id or 6) == 6 and mod_loader.lower().strip() == "quilt":
+    if not files and int(class_id or 6) in (6, 4471) and mod_loader.lower().strip() == "quilt":
         params["modLoaderType"] = LOADER_TO_CF_ID["fabric"]
         raw = _http_get_json(f"{CF_API_BASE}/mods/{mod_id}/files?{urlencode(params)}", timeout=18)
         files = raw.get("data", [])
@@ -412,6 +414,7 @@ def create_modded_profile(
     mc_version: str,
     loader: str,
     on_progress: Optional[Callable[[str, int], None]] = None,
+    loader_version: str = "",
 ) -> Path:
     def prog(msg: str, pct: int) -> None:
         if on_progress:
@@ -434,28 +437,48 @@ def create_modded_profile(
 
     if loader_l == "fabric":
         prog(f"Загрузка профиля Fabric для {mc_version}...", 45)
-        loaders = _http_get_json(f"{FABRIC_META_BASE}/versions/loader/{mc_version}", timeout=15)
-        if not loaders:
-            raise ValueError(f"Fabric не поддерживает Minecraft {mc_version}.")
-        loader_ver = _pick_best_loader_version(loaders)
-        prof = _http_get_json(
-            f"{FABRIC_META_BASE}/versions/loader/{mc_version}/{loader_ver}/profile/json",
-            timeout=15,
-        )
+        prof = None
+        if loader_version:
+            try:
+                prof = _http_get_json(
+                    f"{FABRIC_META_BASE}/versions/loader/{mc_version}/{loader_version}/profile/json",
+                    timeout=15,
+                )
+            except Exception:
+                prof = None
+        if not prof:
+            loaders = _http_get_json(f"{FABRIC_META_BASE}/versions/loader/{mc_version}", timeout=15)
+            if not loaders:
+                raise ValueError(f"Fabric не поддерживает Minecraft {mc_version}.")
+            loader_ver = _pick_best_loader_version(loaders)
+            prof = _http_get_json(
+                f"{FABRIC_META_BASE}/versions/loader/{mc_version}/{loader_ver}/profile/json",
+                timeout=15,
+            )
         prof["id"] = clean_name
         profile_dir.mkdir(parents=True, exist_ok=True)
         profile_json.write_text(json.dumps(prof, indent=2, ensure_ascii=False), encoding="utf-8")
 
     elif loader_l == "quilt":
         prog(f"Загрузка профиля Quilt для {mc_version}...", 45)
-        loaders = _http_get_json(f"{QUILT_META_BASE}/versions/loader/{mc_version}", timeout=15)
-        if not loaders:
-            raise ValueError(f"Quilt не поддерживает Minecraft {mc_version}.")
-        loader_ver = _pick_best_loader_version(loaders)
-        prof = _http_get_json(
-            f"{QUILT_META_BASE}/versions/loader/{mc_version}/{loader_ver}/profile/json",
-            timeout=15,
-        )
+        prof = None
+        if loader_version:
+            try:
+                prof = _http_get_json(
+                    f"{QUILT_META_BASE}/versions/loader/{mc_version}/{loader_version}/profile/json",
+                    timeout=15,
+                )
+            except Exception:
+                prof = None
+        if not prof:
+            loaders = _http_get_json(f"{QUILT_META_BASE}/versions/loader/{mc_version}", timeout=15)
+            if not loaders:
+                raise ValueError(f"Quilt не поддерживает Minecraft {mc_version}.")
+            loader_ver = _pick_best_loader_version(loaders)
+            prof = _http_get_json(
+                f"{QUILT_META_BASE}/versions/loader/{mc_version}/{loader_ver}/profile/json",
+                timeout=15,
+            )
         prof["id"] = clean_name
         profile_dir.mkdir(parents=True, exist_ok=True)
         profile_json.write_text(json.dumps(prof, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -470,24 +493,30 @@ def create_modded_profile(
         if loader_l == "neoforge":
             prog(f"Поиск NeoForge для {mc_version}...", 30)
             nf_data = _http_get_json(NEOFORGE_VERSIONS_URL, timeout=15)
-            # NeoForge version prefix: e.g. 1.21.1 -> 21.1., 1.20.4 -> 20.4., 26.3 -> 26.3.
-            parts = mc_version.split(".")
-            if mc_version.startswith("1.") and len(parts) >= 2:
-                prefix = f"{parts[1]}.{parts[2] if len(parts) > 2 else '0'}."
+            all_nf = nf_data.get("versions", [])
+            if loader_version and loader_version in all_nf:
+                nf_ver = loader_version
             else:
-                prefix = f"{mc_version}."
-            candidates = [v for v in nf_data.get("versions", []) if v.startswith(prefix) and "beta" not in v and "alpha" not in v]
-            if not candidates:
-                candidates = [v for v in nf_data.get("versions", []) if v.startswith(prefix)]
-            if not candidates:
-                raise ValueError(f"NeoForge для Minecraft {mc_version} не найден.")
-            nf_ver = candidates[-1]
+                # NeoForge version prefix: e.g. 1.21.1 -> 21.1., 1.20.4 -> 20.4., 26.3 -> 26.3.
+                parts = mc_version.split(".")
+                if mc_version.startswith("1.") and len(parts) >= 2:
+                    prefix = f"{parts[1]}.{parts[2] if len(parts) > 2 else '0'}."
+                else:
+                    prefix = f"{mc_version}."
+                candidates = [v for v in all_nf if v.startswith(prefix) and "beta" not in v and "alpha" not in v]
+                if not candidates:
+                    candidates = [v for v in all_nf if v.startswith(prefix)]
+                if not candidates:
+                    raise ValueError(f"NeoForge для Minecraft {mc_version} не найден.")
+                nf_ver = candidates[-1]
             installer_url = f"{NEOFORGE_MAVEN_BASE}/{nf_ver}/neoforge-{nf_ver}-installer.jar"
             expected_id = f"neoforge-{nf_ver}"
         else:
             prog(f"Поиск Forge для {mc_version}...", 30)
-            promos = _http_get_json(FORGE_PROMOS_URL, timeout=15).get("promos", {})
-            forge_ver = promos.get(f"{mc_version}-recommended") or promos.get(f"{mc_version}-latest")
+            forge_ver = loader_version
+            if not forge_ver:
+                promos = _http_get_json(FORGE_PROMOS_URL, timeout=15).get("promos", {})
+                forge_ver = promos.get(f"{mc_version}-recommended") or promos.get(f"{mc_version}-latest")
             if not forge_ver:
                 raise ValueError(f"Forge для Minecraft {mc_version} не найден.")
             full_ver = f"{mc_version}-{forge_ver}"
@@ -634,7 +663,7 @@ def get_installed_cf_items(mc_dir: Path, profile_name: str) -> dict[str, Any]:
         else:
             dirty = True
     if dirty:
-        _save_manifest(profile_dir, {"items": items_map})
+        _save_manifest(profile_dir, {**manifest, "items": items_map})
 
     cf_ids: set[int] = set()
     cf_file_ids: dict[str, int] = {}
@@ -1292,3 +1321,257 @@ def delete_version_profile(mc_dir: Path, version_id: str) -> dict[str, Any]:
         return {"ok": False, "error": "Папка версии не найдена"}
     shutil.rmtree(target)
     return {"ok": True}
+
+
+def get_installed_modpacks(mc_dir: Path) -> dict[str, Any]:
+    """Scan installed profiles for recorded CurseForge modpacks."""
+    by_mod_id: dict[str, dict[str, Any]] = {}
+    versions_dir = mc_dir / "versions"
+    if not versions_dir.exists():
+        return {"byModId": by_mod_id}
+
+    for p_dir in versions_dir.iterdir():
+        if not p_dir.is_dir() or not (p_dir / f"{p_dir.name}.json").exists():
+            continue
+        mf = _load_manifest(p_dir)
+        mp = mf.get("cfModpack")
+        if isinstance(mp, dict) and mp.get("modId"):
+            by_mod_id[str(int(mp["modId"]))] = {
+                "modId": int(mp["modId"]),
+                "fileId": int(mp.get("fileId") or 0),
+                "profileName": p_dir.name,
+                "name": str(mp.get("name") or p_dir.name),
+                "version": str(mp.get("version") or ""),
+                "mcVersion": str(mp.get("mcVersion") or ""),
+                "loader": str(mp.get("loader") or ""),
+            }
+    return {"byModId": by_mod_id}
+
+
+def _parse_manifest_loader(mod_loaders: list[dict[str, Any]]) -> tuple[str, str]:
+    chosen = None
+    for entry in mod_loaders:
+        if isinstance(entry, dict) and entry.get("primary"):
+            chosen = str(entry.get("id") or "")
+            break
+    if not chosen and mod_loaders:
+        first = mod_loaders[0]
+        if isinstance(first, dict):
+            chosen = str(first.get("id") or "")
+    raw = chosen.strip()
+    if "-" in raw:
+        name, ver = raw.split("-", 1)
+        name_l = name.lower().strip()
+        if name_l in ("forge", "fabric", "neoforge", "quilt"):
+            return name_l, ver.strip()
+    for candidate in ("neoforge", "forge", "fabric", "quilt"):
+        if candidate in raw.lower():
+            return candidate, ""
+    return "forge", ""
+
+
+def _download_from_cf_file(file_obj: dict[str, Any], dest: Path, timeout: int = 45) -> None:
+    last_err: Optional[Exception] = None
+    for url in _fallback_forgecdn_urls(file_obj):
+        try:
+            _download_binary(url, dest, timeout=timeout)
+            with open(dest, "rb") as fh:
+                if fh.read(2) == b"PK":
+                    return
+            dest.unlink(missing_ok=True)
+        except Exception as exc:
+            last_err = exc
+            dest.unlink(missing_ok=True)
+    raise RuntimeError(f"Не удалось скачать {dest.name}: {last_err}")
+
+
+def install_curseforge_modpack(
+    mc_dir: Path,
+    mod_id: int,
+    file_id: Optional[int] = None,
+    profile_name: str = "",
+    mc_version: str = "",
+    mod_loader: str = "",
+    on_progress: Optional[Callable[[str, int], None]] = None,
+) -> dict[str, Any]:
+    """Download a CurseForge modpack zip, provision its loader, download all manifest mods, and extract overrides."""
+    def prog(msg: str, pct: int) -> None:
+        if on_progress:
+            on_progress(msg, pct)
+
+    mod_id_i = int(mod_id)
+    prog(f"Получение информации о модпаке #{mod_id_i}...", 5)
+    mod_info: dict[str, Any] = {}
+    try:
+        mod_info = _http_get_json(f"{CF_API_BASE}/mods/{mod_id_i}", timeout=15).get("data") or {}
+    except Exception:
+        mod_info = {}
+
+    target_file: Optional[dict[str, Any]] = None
+    if file_id and int(file_id) > 0:
+        target_file = _http_get_json(f"{CF_API_BASE}/mods/{mod_id_i}/files/{int(file_id)}", timeout=15).get("data")
+    else:
+        files = get_mod_files(mod_id_i, mc_version=mc_version, mod_loader=mod_loader, page_size=25, class_id=4471)
+        if not files:
+            raise ValueError(f"Для модпака #{mod_id_i} не найдено подходящей сборки.")
+        files.sort(key=lambda f: (f.get("releaseType", 3), -f.get("id", 0)))
+        target_file = files[0]
+
+    if not target_file:
+        raise ValueError("Файл модпака не найден на CurseForge.")
+
+    tf_id = int(target_file.get("id") or 0)
+    pack_zip_name = str(target_file.get("fileName") or f"modpack-{mod_id_i}.zip")
+
+    with tempfile.TemporaryDirectory(prefix="neo_pack_") as tmp_str:
+        tmp_dir = Path(tmp_str)
+        pack_zip = tmp_dir / pack_zip_name
+        prog(f"Загрузка архива модпака {pack_zip_name}...", 14)
+        _download_from_cf_file(target_file, pack_zip, timeout=90)
+
+        with zipfile.ZipFile(pack_zip, "r") as zf:
+            if "manifest.json" not in zf.namelist():
+                raise ValueError("В архиве модпака отсутствует manifest.json (неподдерживаемый формат).")
+            cf_mf = json.loads(zf.read("manifest.json").decode("utf-8"))
+
+            mc_block = cf_mf.get("minecraft") or {}
+            pack_mc_ver = str(mc_block.get("version") or mc_version or "").strip()
+            if not pack_mc_ver:
+                raise ValueError("В manifest.json модпака не указана версия Minecraft.")
+
+            pack_loader, pack_loader_ver = _parse_manifest_loader(mc_block.get("modLoaders") or [])
+            raw_title = profile_name.strip() or str(cf_mf.get("name") or mod_info.get("name") or f"Modpack {mod_id_i}")
+            clean_name = re.sub(r'[<>:"/\\|?*]', "", raw_title).strip() or f"Modpack {mod_id_i}"
+
+            # Reuse same-modpack profile if updating/reinstalling; disambiguate if another unrelated profile shares the name
+            candidate_dir = mc_dir / "versions" / clean_name
+            if (candidate_dir / f"{clean_name}.json").exists():
+                existing_mf = _load_manifest(candidate_dir)
+                existing_mp = existing_mf.get("cfModpack")
+                if isinstance(existing_mp, dict) and int(existing_mp.get("modId") or 0) != mod_id_i:
+                    clean_name = f"{clean_name} ({pack_mc_ver})"
+
+            prog(f"Создание профиля {clean_name} ({pack_loader} {pack_mc_ver})...", 22)
+            profile_dir = create_modded_profile(
+                mc_dir=mc_dir,
+                profile_name=clean_name,
+                mc_version=pack_mc_ver,
+                loader=pack_loader,
+                loader_version=pack_loader_ver,
+                on_progress=lambda m, p: prog(m, 22 + int(p * 0.18)),
+            )
+
+            files_list = [f for f in (cf_mf.get("files") or []) if isinstance(f, dict) and f.get("projectID") and f.get("fileID")]
+            total_files = len(files_list)
+            manifest_data = _load_manifest(profile_dir)
+            items_map = manifest_data.setdefault("items", {})
+            lock = threading.Lock()
+            completed = 0
+            downloaded_count = 0
+            skipped_files: list[str] = []
+
+            if total_files > 0:
+                prog(f"Установка модов модпака (0/{total_files})...", 42)
+
+                def fetch_one(entry: dict[str, Any]) -> None:
+                    nonlocal completed, downloaded_count
+                    pid = int(entry["projectID"])
+                    fid = int(entry["fileID"])
+                    required = bool(entry.get("required", True))
+                    try:
+                        f_resp = _http_get_json(f"{CF_API_BASE}/mods/{pid}/files/{fid}", timeout=18)
+                        f_obj = f_resp.get("data")
+                        if not isinstance(f_obj, dict) or not f_obj.get("fileName"):
+                            raise ValueError(f"Файл #{fid} мода #{pid} не найден")
+                        fname = str(f_obj["fileName"])
+                        folder = "mods"
+                        cid = 6
+                        if not fname.lower().endswith(".jar"):
+                            try:
+                                m_meta = _http_get_json(f"{CF_API_BASE}/mods/{pid}", timeout=12).get("data") or {}
+                                cid = int(m_meta.get("classId") or 12)
+                                folder = CLASS_TO_FOLDER.get(cid, "resourcepacks")
+                            except Exception:
+                                cid = 6552 if "shader" in fname.lower() else 12
+                                folder = CLASS_TO_FOLDER.get(cid, "resourcepacks")
+                        dest_dir = profile_dir / folder
+                        dest_dir.mkdir(parents=True, exist_ok=True)
+                        dest = dest_dir / fname
+                        if not dest.exists() and not (dest_dir / (fname + ".disabled")).exists():
+                            _download_from_cf_file(f_obj, dest, timeout=45)
+                        with lock:
+                            items_map[str(pid)] = {
+                                "modId": pid,
+                                "fileId": fid,
+                                "fileName": fname,
+                                "folder": folder,
+                                "classId": cid,
+                            }
+                            downloaded_count += 1
+                    except Exception as exc:
+                        with lock:
+                            skipped_files.append(f"#{pid}/{fid}: {exc}" if required else f"#{pid}/{fid}")
+                    finally:
+                        with lock:
+                            completed += 1
+                            pct = 42 + int((completed / max(1, total_files)) * 45)
+                            if completed == total_files or completed % 3 == 0:
+                                prog(f"Загрузка модов модпака ({completed}/{total_files})...", pct)
+
+                with ThreadPoolExecutor(max_workers=6) as pool:
+                    futures = [pool.submit(fetch_one, entry) for entry in files_list]
+                    for fut in as_completed(futures):
+                        fut.result()
+
+            if total_files > 0 and downloaded_count == 0:
+                raise RuntimeError("Не удалось скачать ни одного мода из модпака.")
+
+            overrides_dir_name = str(cf_mf.get("overrides") or "overrides").strip("/\\")
+            if overrides_dir_name:
+                prog("Копирование конфигов и ресурсов (overrides)...", 90)
+                prefix = overrides_dir_name + "/"
+                resolved_profile = profile_dir.resolve()
+                for zinfo in zf.infolist():
+                    if zinfo.is_dir() or not zinfo.filename.startswith(prefix):
+                        continue
+                    rel = zinfo.filename[len(prefix):].lstrip("/\\")
+                    if not rel:
+                        continue
+                    target_path = (profile_dir / rel).resolve()
+                    if not str(target_path).startswith(str(resolved_profile)):
+                        continue
+                    target_path.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(zinfo, "r") as src, open(target_path, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+
+            prog("Проверка совместимости загрузчика и зависимостей...", 95)
+            verify_and_fix_profile_requirements(
+                mc_dir=mc_dir,
+                profile_name=clean_name,
+                on_log=lambda m: prog(m, 97),
+                auto_download_deps=False,
+            )
+
+            manifest_data["cfModpack"] = {
+                "modId": mod_id_i,
+                "fileId": tf_id,
+                "name": str(cf_mf.get("name") or mod_info.get("name") or clean_name),
+                "version": str(cf_mf.get("version") or target_file.get("displayName") or ""),
+                "mcVersion": pack_mc_ver,
+                "loader": pack_loader,
+            }
+            _save_manifest(profile_dir, manifest_data)
+
+    prog(f"Модпак «{clean_name}» установлен ({downloaded_count} файлов)!", 100)
+    return {
+        "ok": True,
+        "profileName": clean_name,
+        "modpackId": mod_id_i,
+        "modpackName": manifest_data["cfModpack"]["name"],
+        "fileId": tf_id,
+        "mcVersion": pack_mc_ver,
+        "loader": pack_loader,
+        "installedCount": downloaded_count,
+        "totalCount": total_files,
+        "skippedCount": len(skipped_files),
+    }

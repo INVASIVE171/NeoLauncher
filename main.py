@@ -18,9 +18,11 @@ from curseforge_service import (
     create_modded_profile,
     delete_version_profile,
     get_installed_cf_items,
+    get_installed_modpacks,
     get_mod_files,
     get_release_mc_versions,
     install_curseforge_mod,
+    install_curseforge_modpack,
     search_curseforge_mods,
     update_version_profile,
 )
@@ -51,6 +53,7 @@ class LauncherBridge(QObject):
     cfInstallProgress = Signal(str, int)
     cfProfileCreated = Signal(str)
     cfInstallFinished = Signal(str)
+    cfModpackInstallFinished = Signal(str)
     versionUpdated = Signal(str)
     updateCheckResult = Signal(str)
     updateProgress = Signal(str, int)
@@ -177,9 +180,9 @@ class LauncherBridge(QObject):
                     page_size=24,
                     class_id=class_id or 6,
                 )
-                self.cfSearchResult.emit(json.dumps({"ok": True, **res}, ensure_ascii=False))
+                self.cfSearchResult.emit(json.dumps({"ok": True, "classId": class_id or 6, **res}, ensure_ascii=False))
             except Exception as exc:
-                self.cfSearchResult.emit(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+                self.cfSearchResult.emit(json.dumps({"ok": False, "classId": class_id or 6, "error": str(exc)}, ensure_ascii=False))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -194,9 +197,9 @@ class LauncherBridge(QObject):
                     page_size=25,
                     class_id=class_id or 6,
                 )
-                self.cfFilesResult.emit(json.dumps({"ok": True, "modId": mod_id, "files": files}, ensure_ascii=False))
+                self.cfFilesResult.emit(json.dumps({"ok": True, "modId": mod_id, "classId": class_id or 6, "files": files}, ensure_ascii=False))
             except Exception as exc:
-                self.cfFilesResult.emit(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+                self.cfFilesResult.emit(json.dumps({"ok": False, "modId": mod_id, "classId": class_id or 6, "error": str(exc)}, ensure_ascii=False))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -271,6 +274,46 @@ class LauncherBridge(QObject):
                 self.cfInstallFinished.emit(json.dumps(res, ensure_ascii=False))
             except Exception as exc:
                 self.cfInstallFinished.emit(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    @Slot(result=str)
+    def getInstalledModpacks(self) -> str:
+        try:
+            data = get_installed_modpacks(self.engine.mc_dir)
+            return json.dumps({"ok": True, **data}, ensure_ascii=False)
+        except Exception as exc:
+            return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
+
+    @Slot(int, int, str, str, str)
+    def installCurseForgeModpack(
+        self,
+        mod_id: int,
+        file_id: int,
+        profile_name: str,
+        mc_version: str,
+        mod_loader: str,
+    ) -> None:
+        def worker() -> None:
+            try:
+                def on_prog(msg: str, pct: int) -> None:
+                    self.cfInstallProgress.emit(msg, pct)
+
+                res = install_curseforge_modpack(
+                    mc_dir=self.engine.mc_dir,
+                    mod_id=mod_id,
+                    file_id=file_id if file_id > 0 else None,
+                    profile_name=profile_name,
+                    mc_version=mc_version,
+                    mod_loader=mod_loader,
+                    on_progress=on_prog,
+                )
+                self.engine.save_config({"selectedVersion": res["profileName"]})
+                res["versions"] = self.engine.get_versions()
+                res["installedModpacks"] = get_installed_modpacks(self.engine.mc_dir)
+                self.cfModpackInstallFinished.emit(json.dumps(res, ensure_ascii=False))
+            except Exception as exc:
+                self.cfModpackInstallFinished.emit(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
 
         threading.Thread(target=worker, daemon=True).start()
 

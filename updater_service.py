@@ -16,7 +16,7 @@ from urllib.parse import unquote
 from urllib.request import Request, urlopen
 
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 
 
 def load_app_meta(base_dir: Path) -> dict[str, str]:
