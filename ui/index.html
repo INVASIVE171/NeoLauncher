@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="ru" data-accent="emerald">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NeoLauncher</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Custom Title Bar -->
+    <header class="titlebar" id="titlebar">
+      <div class="titlebar-left"></div>
+      <div class="titlebar-controls" id="windowControls">
+        <button class="win-btn" id="btnMinimize" title="Свернуть">
+          <svg width="12" height="12" viewBox="0 0 12 12"><rect x="2" y="5.5" width="8" height="1.2" rx="0.6" fill="currentColor"/></svg>
+        </button>
+        <button class="win-btn" id="btnMaximize" title="Развернуть">
+          <svg width="12" height="12" viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+        </button>
+        <button class="win-btn win-close" id="btnClose" title="Закрыть">
+          <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="main-layout">
+      <!-- Sidebar -->
+      <aside class="sidebar">
+        <div class="brand-card">
+          <div class="brand-logo">
+            <img src="../assets/icon.svg" alt="NeoLauncher" />
+          </div>
+          <div class="brand-meta">
+            <div class="brand-name">NeoLauncher</div>
+            <div class="brand-sub" id="mcDirShort">.minecraft</div>
+          </div>
+        </div>
+
+        <button class="account-card" id="openAccountModalBtn" title="Сменить аккаунт">
+          <div class="avatar-box" id="sidebarAvatar">ST</div>
+          <div class="account-info">
+            <div class="account-name" id="sidebarUsername">Player</div>
+            <div class="account-type" id="sidebarAccountType">Offline</div>
+          </div>
+          <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+
+        <nav class="nav-menu">
+          <button class="nav-item active" data-view="play">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+            <span data-i18n="navPlay">Играть</span>
+          </button>
+          <button class="nav-item" data-view="versions">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            <span data-i18n="navVersions">Сборки и версии</span>
+            <span class="nav-badge" id="versionsCountBadge">0</span>
+          </button>
+          <button class="nav-item" data-view="curseforge">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L15 8l6 1-4.5 4.2L17.6 20 12 16.8 6.4 20l1.1-6.8L3 9l6-1z"/></svg>
+            <span data-i18n="navCurseForge">CurseForge Моды</span>
+          </button>
+          <button class="nav-item" data-view="content">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+            <span data-i18n="navContent">Моды и миры</span>
+          </button>
+          <button class="nav-item" data-view="console">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            <span data-i18n="navConsole">Консоль</span>
+            <span class="live-dot hidden" id="consoleLiveDot"></span>
+          </button>
+          <button class="nav-item" data-view="settings">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span data-i18n="navSettings">Настройки</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <button class="primary-btn full-width hidden" id="sidebarUpdateBtn">Доступно обновление</button>
+          <button class="ghost-btn full-width" id="openMcFolderBtn">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            <span data-i18n="openFolder">Папка игры</span>
+          </button>
+          <div class="version-foot" id="appVersionTag">NeoLauncher v1.2.0</div>
+        </div>
+      </aside>
+
+      <!-- Main Workspace -->
+      <main class="content-area">
+        <!-- VIEW: PLAY -->
+        <section class="view active" id="view-play">
+          <div class="hero-banner">
+            <div class="hero-mesh"></div>
+            <div class="hero-grid-pattern"></div>
+            <div class="hero-content">
+              <div class="hero-badges">
+                <span class="pill accent-pill" id="heroLoaderPill">Vanilla</span>
+                <span class="pill neutral-pill" id="heroMcVerPill">1.21</span>
+                <span class="pill neutral-pill" id="heroJavaPill">Java 21</span>
+              </div>
+              <h1 class="hero-title" id="heroVersionTitle">Выберите версию</h1>
+              <p class="hero-subtitle" id="heroSubtitle">Чистый запуск без рекламы, телеметрии и лишних процессов.</p>
+
+              <div class="hero-stats">
+                <div class="stat-chip">
+                  <span class="stat-label" data-i18n="statMods">Моды</span>
+                  <span class="stat-val" id="heroStatMods">0</span>
+                </div>
+                <div class="stat-chip">
+                  <span class="stat-label" data-i18n="statWorlds">Миры</span>
+                  <span class="stat-val" id="heroStatWorlds">0</span>
+                </div>
+                <div class="stat-chip">
+                  <span class="stat-label" data-i18n="statShaders">Шейдеры</span>
+                  <span class="stat-val" id="heroStatShaders">0</span>
+                </div>
+                <div class="stat-chip">
+                  <span class="stat-label" data-i18n="statRam">Память</span>
+                  <span class="stat-val" id="heroStatRam">4.0 GB</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="play-panels">
+            <div class="glass-panel">
+              <div class="panel-header">
+                <h3 data-i18n="quickSelect">Быстрый выбор версии</h3>
+                <button class="link-btn" data-jump="versions" data-i18n="allVersions">Все сборки →</button>
+              </div>
+              <div class="quick-versions-row" id="quickVersionsRow"></div>
+            </div>
+
+            <div class="glass-panel">
+              <div class="panel-header">
+                <h3 data-i18n="savedServers">Быстрый вход на сервер</h3>
+                <span class="muted-text" data-i18n="fromServersDat">из servers.dat</span>
+              </div>
+              <div class="servers-quick-list" id="quickServersList">
+                <div class="empty-hint" data-i18n="noServers">Сохранённые серверы не найдены</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW: VERSIONS -->
+        <section class="view" id="view-versions">
+          <div class="view-header">
+            <div>
+              <h2 data-i18n="versionsTitle">Сборки и версии</h2>
+              <p class="muted-text" data-i18n="versionsDesc">Все установленные профили из .minecraft/versions</p>
+            </div>
+            <div class="header-tools">
+              <div class="search-wrap">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+                <input type="text" id="versionSearchInput" placeholder="Поиск версии или сборки..." />
+              </div>
+              <button class="primary-btn" id="openCreateProfileBtn" data-i18n="createModpackBtn">+ Создать сборку</button>
+            </div>
+          </div>
+
+          <div class="filter-tabs" id="versionFilterTabs">
+            <button class="filter-pill active" data-filter="all" data-i18n="filterAll">Все</button>
+            <button class="filter-pill" data-filter="modpack" data-i18n="filterModpacks">Сборки</button>
+            <button class="filter-pill" data-filter="vanilla" data-i18n="filterVanilla">Ваниль и OptiFine</button>
+            <button class="filter-pill" data-filter="favorite" data-i18n="filterFav">Избранные</button>
+          </div>
+
+          <div class="versions-grid" id="versionsGrid"></div>
+        </section>
+
+        <!-- VIEW: CURSEFORGE -->
+        <section class="view" id="view-curseforge">
+          <div class="view-header">
+            <div>
+              <h2 data-i18n="cfTitle">CurseForge — Установка модов</h2>
+              <p class="muted-text" data-i18n="cfDesc">Прямой поиск и установка модов с автоматическим созданием сборки</p>
+            </div>
+            <form class="cf-search-bar" id="cfSearchForm">
+              <div class="search-wrap">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+                <input type="text" id="cfSearchInput" placeholder="Sodium, JEI, Create, Iris..." />
+              </div>
+              <button type="submit" class="primary-btn" id="cfSearchBtn" data-i18n="searchBtn">Найти</button>
+            </form>
+          </div>
+
+          <div class="content-subbar-wrap">
+            <div class="filter-tabs" id="cfCategoryTabs">
+              <button class="filter-pill active" data-classid="6">Моды</button>
+              <button class="filter-pill" data-classid="12">Ресурспаки</button>
+              <button class="filter-pill" data-classid="6552">Шейдеры</button>
+            </div>
+            <button type="button" class="ghost-btn installed-pill-btn" id="cfInstalledSummaryBtn" title="Открыть установленные моды и паки">
+              ✓ В сборке: <span id="cfInstalledCount">0</span>
+            </button>
+          </div>
+
+          <div class="cf-toolbar glass-panel">
+            <div class="cf-filters-row">
+              <div class="cf-filter-field">
+                <label data-i18n="cfMcVersion">Версия Minecraft</label>
+                <select class="text-input" id="cfMcVersionSelect">
+                  <option value="1.21.1">1.21.1</option>
+                  <option value="1.21.4">1.21.4</option>
+                  <option value="1.20.1">1.20.1</option>
+                  <option value="26.3">26.3</option>
+                </select>
+              </div>
+              <div class="cf-filter-field">
+                <label data-i18n="cfLoader">Загрузчик</label>
+                <select class="text-input" id="cfLoaderSelect">
+                  <option value="fabric">Fabric</option>
+                  <option value="neoforge">NeoForge</option>
+                  <option value="forge">Forge</option>
+                  <option value="quilt">Quilt</option>
+                  <option value="">Любой</option>
+                </select>
+              </div>
+              <div class="cf-filter-field">
+                <label data-i18n="cfSort">Сортировка</label>
+                <select class="text-input" id="cfSortSelect">
+                  <option value="2">Популярные</option>
+                  <option value="6">По скачиваниям</option>
+                  <option value="3">Недавно обновлённые</option>
+                </select>
+              </div>
+              <div class="cf-filter-field cf-target-field">
+                <label data-i18n="cfTargetProfile">Куда устанавливать</label>
+                <div class="path-row">
+                  <select class="text-input" id="cfTargetSelect"></select>
+                  <button type="button" class="ghost-btn" id="cfNewProfileBtn">+ Новая</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="cf-grid" id="cfModsGrid"></div>
+
+          <div class="cf-pagination" id="cfPaginationBar">
+            <button class="ghost-btn" id="cfPrevBtn" disabled>← Назад</button>
+            <span class="muted-text" id="cfPageLabel">Страница 1</span>
+            <button class="ghost-btn" id="cfNextBtn">Вперёд →</button>
+          </div>
+        </section>
+
+        <!-- VIEW: CONTENT (MODS / RESOURCEPACKS / SHADERS / WORLDS / SERVERS) -->
+        <section class="view" id="view-content">
+          <div class="view-header">
+            <div>
+              <h2 id="contentViewTitle">Контент версии</h2>
+              <p class="muted-text" id="contentViewPath">—</p>
+            </div>
+            <div class="header-tools">
+              <select class="text-input" id="contentVersionSelect"></select>
+              <button class="ghost-btn" id="editContentVersionBtn">✎ Настроить</button>
+              <button class="ghost-btn" id="openVersionGameDirBtn">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                <span data-i18n="openProfileFolder">Папка</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="content-subbar-wrap">
+            <div class="subtab-bar">
+              <button class="subtab active" data-subtab="mods">Моды <span id="tabCountMods">0</span></button>
+              <button class="subtab" data-subtab="resourcepacks">Ресурспаки <span id="tabCountRps">0</span></button>
+              <button class="subtab" data-subtab="shaderpacks">Шейдеры <span id="tabCountShaders">0</span></button>
+              <button class="subtab" data-subtab="saves">Миры <span id="tabCountSaves">0</span></button>
+              <button class="subtab" data-subtab="servers">Серверы <span id="tabCountServers">0</span></button>
+            </div>
+            <div class="header-tools" id="contentAddActions">
+              <button class="ghost-btn" id="addLocalContentBtn">+ С ПК</button>
+              <button class="primary-btn" id="addFromCfBtn">+ Из CurseForge</button>
+            </div>
+          </div>
+
+          <div class="content-list-container" id="contentListContainer"></div>
+        </section>
+
+        <!-- VIEW: CONSOLE -->
+        <section class="view" id="view-console">
+          <div class="view-header">
+            <div>
+              <h2 data-i18n="consoleTitle">Консоль процесса</h2>
+              <p class="muted-text" id="consoleStatusText">Ожидание запуска игры</p>
+            </div>
+            <div class="console-actions">
+              <input type="text" class="mini-input" id="consoleFilterInput" placeholder="Фильтр логов..." />
+              <button class="ghost-btn" id="copyLogsBtn" data-i18n="copy">Копировать</button>
+              <button class="ghost-btn" id="clearLogsBtn" data-i18n="clear">Очистить</button>
+              <button class="danger-btn hidden" id="killGameBtn" data-i18n="stopGame">Завершить игру</button>
+            </div>
+          </div>
+          <div class="terminal-box" id="terminalOutput"></div>
+        </section>
+
+        <!-- VIEW: SETTINGS -->
+        <section class="view" id="view-settings">
+          <div class="view-header">
+            <div>
+              <h2 data-i18n="settingsTitle">Настройки лаунчера</h2>
+              <p class="muted-text" data-i18n="settingsDesc">Параметры JVM, интерфейса и путей игры</p>
+            </div>
+            <button class="primary-btn" id="saveSettingsBtn" data-i18n="save">Сохранить</button>
+          </div>
+
+          <div class="settings-grid">
+            <div class="glass-panel">
+              <h3 data-i18n="perfSection">Производительность и память</h3>
+              <div class="field-group">
+                <div class="field-label-row">
+                  <label for="ramSlider" data-i18n="ramAlloc">Выделенная RAM (Xmx)</label>
+                  <span class="accent-text" id="ramReadout">4096 MB</span>
+                </div>
+                <input type="range" id="ramSlider" min="1024" max="16384" step="256" />
+                <div class="range-hints">
+                  <span>1 GB</span>
+                  <span id="sysRamHint">Всего в системе: 16 GB</span>
+                </div>
+              </div>
+
+              <div class="field-group">
+                <label data-i18n="gcPreset">Сборщик мусора (GC)</label>
+                <div class="segmented" id="gcPresetGroup">
+                  <button class="seg-btn" data-gc="zgc">ZGC (Low Latency)</button>
+                  <button class="seg-btn" data-gc="g1gc">G1GC</button>
+                  <button class="seg-btn" data-gc="balanced">Default</button>
+                </div>
+              </div>
+
+              <div class="field-group">
+                <label for="customJvmInput" data-i18n="extraJvm">Дополнительные JVM-аргументы</label>
+                <input type="text" class="text-input" id="customJvmInput" placeholder="-XX:+UnlockExperimentalVMOptions ..." />
+              </div>
+            </div>
+
+            <div class="glass-panel">
+              <h3 data-i18n="windowSection">Окно игры и поведение</h3>
+              <div class="two-col">
+                <div class="field-group">
+                  <label for="winWidthInput" data-i18n="width">Ширина</label>
+                  <input type="number" class="text-input" id="winWidthInput" min="640" max="7680" />
+                </div>
+                <div class="field-group">
+                  <label for="winHeightInput" data-i18n="height">Высота</label>
+                  <input type="number" class="text-input" id="winHeightInput" min="480" max="4320" />
+                </div>
+              </div>
+
+              <label class="toggle-row">
+                <span data-i18n="fullscreen">Полноэкранный режим</span>
+                <input type="checkbox" id="fullscreenCheck" />
+                <span class="switch"></span>
+              </label>
+
+              <div class="field-group">
+                <label for="onLaunchSelect" data-i18n="onLaunch">При запуске игры</label>
+                <select class="text-input" id="onLaunchSelect">
+                  <option value="keep">Оставить лаунчер открытым</option>
+                  <option value="minimize">Свернуть лаунчер</option>
+                  <option value="hide">Скрыть до выхода из игры</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="glass-panel">
+              <h3 data-i18n="pathsSection">Пути и Java</h3>
+              <div class="field-group">
+                <label data-i18n="mcPath">Папка .minecraft</label>
+                <div class="path-row">
+                  <input type="text" class="text-input" id="mcPathInput" readonly />
+                  <button class="ghost-btn" id="browseMcDirBtn" data-i18n="browse">Обзор</button>
+                </div>
+              </div>
+              <div class="field-group">
+                <label data-i18n="customJava">Свой путь к Java (опционально)</label>
+                <div class="path-row">
+                  <input type="text" class="text-input" id="javaPathInput" placeholder="Автовыбор из runtime/" />
+                  <button class="ghost-btn" id="browseJavaBtn" data-i18n="browse">Обзор</button>
+                  <button class="ghost-btn" id="clearJavaBtn">✕</button>
+                </div>
+              </div>
+              <div class="divider"></div>
+              <div class="field-group">
+                <label for="githubRepoInput">GitHub-репозиторий обновлений</label>
+                <div class="path-row">
+                  <input type="text" class="text-input" id="githubRepoInput" placeholder="username/NeoLauncher" />
+                  <button type="button" class="ghost-btn" id="checkUpdatesBtn">Проверить</button>
+                </div>
+                <div class="muted-text" id="updateStatusLabel">Укажите репозиторий для проверки релизов на GitHub</div>
+              </div>
+              <label class="toggle-row">
+                <span>Проверять обновления при запуске</span>
+                <input type="checkbox" id="checkUpdatesCheck" />
+                <span class="switch"></span>
+              </label>
+            </div>
+
+            <div class="glass-panel">
+              <h3 data-i18n="themeSection">Внешний вид</h3>
+              <div class="field-group">
+                <label data-i18n="themePresetLabel">Цветовая тема</label>
+                <div class="theme-presets-grid" id="themePresetsGroup">
+                  <button type="button" class="theme-chip active" data-theme="obsidian">Obsidian</button>
+                  <button type="button" class="theme-chip" data-theme="midnight">Midnight</button>
+                  <button type="button" class="theme-chip" data-theme="amoled">AMOLED</button>
+                  <button type="button" class="theme-chip" data-theme="graphite">Graphite</button>
+                  <button type="button" class="theme-chip" data-theme="light">Light</button>
+                </div>
+              </div>
+              <div class="field-group">
+                <label data-i18n="accentColor">Акцентный цвет</label>
+                <div class="swatches" id="accentSwatches">
+                  <button type="button" class="swatch" data-accent="emerald" style="--sw:#10B981" title="Emerald"></button>
+                  <button type="button" class="swatch" data-accent="cyan" style="--sw:#06B6D4" title="Cyan"></button>
+                  <button type="button" class="swatch" data-accent="amethyst" style="--sw:#8B5CF6" title="Amethyst"></button>
+                  <button type="button" class="swatch" data-accent="amber" style="--sw:#F59E0B" title="Amber"></button>
+                  <button type="button" class="swatch" data-accent="rose" style="--sw:#F43F5E" title="Rose"></button>
+                  <label class="custom-color-wrap" title="Свой цвет">
+                    <input type="color" id="customAccentPicker" value="#10b981" />
+                    <span class="custom-color-btn">+</span>
+                  </label>
+                </div>
+              </div>
+              <div class="two-col">
+                <div class="field-group">
+                  <label data-i18n="cornerRadius">Скругление</label>
+                  <select class="text-input" id="borderRadiusSelect">
+                    <option value="sharp">Строгое</option>
+                    <option value="rounded">Стандарт</option>
+                    <option value="pill">Мягкое</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label data-i18n="heroBannerStyle">Фон баннера</label>
+                  <select class="text-input" id="heroStyleSelect">
+                    <option value="aurora">Аврора + сетка</option>
+                    <option value="grid">Минимал сетка</option>
+                    <option value="solid">Чистый градиент</option>
+                  </select>
+                </div>
+              </div>
+              <label class="toggle-row">
+                <span data-i18n="compactModeLabel">Компактные карточки</span>
+                <input type="checkbox" id="compactModeCheck" />
+                <span class="switch"></span>
+              </label>
+              <div class="field-group">
+                <label for="langSelect" data-i18n="language">Язык интерфейса</label>
+                <select class="text-input" id="langSelect">
+                  <option value="ru">Русский</option>
+                  <option value="en">English</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Bottom Launch Dock -->
+        <footer class="launch-dock">
+          <div class="dock-version">
+            <div class="dock-icon" id="dockIcon">MC</div>
+            <div>
+              <div class="dock-label" data-i18n="selectedVersion">Выбранная версия</div>
+              <div class="dock-name" id="dockVersionName">—</div>
+            </div>
+          </div>
+
+          <div class="dock-progress">
+            <div class="progress-meta">
+              <span id="progressText" data-i18n="readyToLaunch">Готов к запуску</span>
+              <span id="progressPct"></span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="progressFill"></div>
+            </div>
+          </div>
+
+          <button class="play-cta" id="playButton">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+            <span id="playButtonText" data-i18n="playBtn">ИГРАТЬ</span>
+          </button>
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <!-- Account Modal -->
+  <div class="modal-backdrop hidden" id="accountModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 data-i18n="accountsTitle">Аккаунты</h3>
+        <button class="icon-close" id="closeAccountModalBtn">✕</button>
+      </div>
+      <div class="accounts-list" id="accountsList"></div>
+      <div class="divider"></div>
+      <form class="add-account-form" id="addAccountForm">
+        <input type="text" class="text-input" id="newUsernameInput" placeholder="Никнейм для оффлайн-игры..." maxlength="16" />
+        <button type="submit" class="primary-btn" data-i18n="add">Добавить</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Create Modded Profile Modal -->
+  <div class="modal-backdrop hidden" id="createProfileModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 data-i18n="createProfileTitle">Создать сборку с модами</h3>
+        <button class="icon-close" id="closeCreateProfileBtn">✕</button>
+      </div>
+      <div class="field-group">
+        <label for="newProfileNameInput">Название сборки</label>
+        <input type="text" class="text-input" id="newProfileNameInput" placeholder="Например: Fabric 1.21.1" />
+      </div>
+      <div class="field-group">
+        <label for="newProfileMcSelect">Версия Minecraft</label>
+        <select class="text-input" id="newProfileMcSelect"></select>
+      </div>
+      <div class="field-group">
+        <label>Загрузчик модов</label>
+        <div class="segmented" id="newProfileLoaderGroup">
+          <button type="button" class="seg-btn active" data-loader="fabric">Fabric</button>
+          <button type="button" class="seg-btn" data-loader="quilt">Quilt</button>
+          <button type="button" class="seg-btn" data-loader="neoforge">NeoForge</button>
+          <button type="button" class="seg-btn" data-loader="forge">Forge</button>
+        </div>
+      </div>
+      <button type="button" class="primary-btn full-width" id="confirmCreateProfileBtn">Создать версию</button>
+    </div>
+  </div>
+
+  <!-- CurseForge File Picker Modal -->
+  <div class="modal-backdrop hidden" id="cfFilesModal">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h3 id="cfFilesModalTitle">Выберите файл</h3>
+        <button class="icon-close" id="closeCfFilesBtn">✕</button>
+      </div>
+      <div class="accounts-list" id="cfFilesList"></div>
+    </div>
+  </div>
+
+  <!-- Edit Version Modal -->
+  <div class="modal-backdrop hidden" id="editVersionModal">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h3 id="editVersionTitle">Редактировать версию</h3>
+        <button class="icon-close" id="closeEditVersionBtn">✕</button>
+      </div>
+
+      <div class="two-col">
+        <div class="field-group">
+          <label for="editVerNameInput">Название версии / сборки</label>
+          <input type="text" class="text-input" id="editVerNameInput" />
+        </div>
+        <div class="field-group">
+          <label for="editVerMcSelect">Базовая версия Minecraft</label>
+          <select class="text-input" id="editVerMcSelect"></select>
+        </div>
+      </div>
+
+      <div class="field-group">
+        <label>Загрузчик модов</label>
+        <div class="segmented" id="editVerLoaderGroup">
+          <button type="button" class="seg-btn" data-loader="vanilla">Vanilla</button>
+          <button type="button" class="seg-btn" data-loader="fabric">Fabric</button>
+          <button type="button" class="seg-btn" data-loader="quilt">Quilt</button>
+          <button type="button" class="seg-btn" data-loader="neoforge">NeoForge</button>
+          <button type="button" class="seg-btn" data-loader="forge">Forge</button>
+        </div>
+      </div>
+
+      <label class="toggle-row">
+        <span>Изолированная папка сборки (свои моды, паки, миры)</span>
+        <input type="checkbox" id="editVerIsolatedCheck" />
+        <span class="switch"></span>
+      </label>
+
+      <div class="field-group">
+        <label for="editVerRamInput">Своя RAM (MB, 0 = как в общих настройках)</label>
+        <input type="number" class="text-input" id="editVerRamInput" min="0" max="65536" step="256" />
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="field-group">
+        <label>Быстрое добавление контента в эту версию</label>
+        <div class="edit-quick-row">
+          <button type="button" class="ghost-btn" id="editQuickCfMods">+ Моды (CurseForge)</button>
+          <button type="button" class="ghost-btn" id="editQuickCfRps">+ Ресурспаки (CF)</button>
+          <button type="button" class="ghost-btn" id="editQuickCfShaders">+ Шейдеры (CF)</button>
+          <button type="button" class="ghost-btn" id="editQuickManage">Открыть контент</button>
+        </div>
+      </div>
+
+      <div class="modal-footer-actions">
+        <button type="button" class="danger-btn" id="deleteVersionBtn">Удалить версию</button>
+        <button type="button" class="primary-btn" id="saveEditVersionBtn">Сохранить изменения</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Update Modal -->
+  <div class="modal-backdrop hidden" id="updateModal">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h3 id="updateModalTitle">Доступно обновление</h3>
+        <button class="icon-close" id="closeUpdateModalBtn">✕</button>
+      </div>
+      <div class="muted-text" id="updateVersionMeta">—</div>
+      <pre class="update-notes" id="updateNotesBox"></pre>
+      <div class="modal-footer-actions">
+        <button type="button" class="ghost-btn" id="openReleasePageBtn">Открыть на GitHub</button>
+        <button type="button" class="primary-btn" id="installUpdateBtn">Обновить сейчас</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
