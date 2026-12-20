@@ -632,17 +632,38 @@ class LauncherEngine:
             "servers": servers,
         }
 
+    @staticmethod
+    def _safe_child_path(base_dir: Path, name: str) -> Path:
+        raw = str(name or "")
+        if not raw or "/" in raw or "\\" in raw or raw in (".", ".."):
+            raise ValueError("Недопустимое имя файла")
+        base_res = base_dir.resolve()
+        target = (base_res / raw).resolve()
+        if target == base_res or base_res not in target.parents:
+            raise ValueError("Небезопасный путь к файлу")
+        return target
+
+    @staticmethod
+    def _is_safe_version_id(version_id: str) -> bool:
+        vid = str(version_id or "")
+        return bool(vid) and "/" not in vid and "\\" not in vid and vid not in (".", "..") and ".." not in Path(vid).parts
+
     def toggle_mod(self, version_id: str, filename: str) -> dict[str, Any]:
+        if not self._is_safe_version_id(version_id):
+            return {"ok": False, "error": "Недопустимое имя версии"}
         content = self.get_version_content(version_id)
         mods_dir = Path(content["gameDir"]) / "mods"
-        target = mods_dir / filename
+        try:
+            target = self._safe_child_path(mods_dir, filename)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
         if not target.exists():
             return {"ok": False, "error": "Файл мода не найден"}
 
         if filename.endswith(".jar"):
-            new_path = mods_dir / (filename + ".disabled")
+            new_path = self._safe_child_path(mods_dir, filename + ".disabled")
         elif filename.endswith(".jar.disabled"):
-            new_path = mods_dir / filename[: -len(".disabled")]
+            new_path = self._safe_child_path(mods_dir, filename[: -len(".disabled")])
         else:
             return {"ok": False, "error": "Неподдерживаемое расширение"}
 
@@ -652,6 +673,8 @@ class LauncherEngine:
     def import_local_content(self, version_id: str, kind: str, file_paths: list[str]) -> dict[str, Any]:
         if kind not in ("mods", "resourcepacks", "shaderpacks"):
             return {"ok": False, "error": "Неизвестный тип контента"}
+        if not self._is_safe_version_id(version_id):
+            return {"ok": False, "error": "Недопустимое имя версии"}
         content = self.get_version_content(version_id)
         if not content.get("gameDir"):
             return {"ok": False, "error": "Версия не найдена"}
@@ -661,15 +684,21 @@ class LauncherEngine:
         for raw_p in file_paths:
             src = Path(raw_p)
             if src.exists() and src.is_file():
-                shutil.copy2(src, dest_dir / src.name)
+                dst = self._safe_child_path(dest_dir, src.name)
+                shutil.copy2(src, dst)
                 copied.append(src.name)
         return {"ok": True, "copied": copied}
 
     def delete_content_item(self, version_id: str, kind: str, filename: str) -> dict[str, Any]:
         if kind not in ("mods", "resourcepacks", "shaderpacks"):
             return {"ok": False, "error": "Неизвестный тип контента"}
+        if not self._is_safe_version_id(version_id):
+            return {"ok": False, "error": "Недопустимое имя версии"}
         content = self.get_version_content(version_id)
-        target = Path(content["gameDir"]) / kind / filename
+        try:
+            target = self._safe_child_path(Path(content["gameDir"]) / kind, filename)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
         if not target.exists():
             return {"ok": False, "error": "Файл не найден"}
         if target.is_dir():
@@ -764,7 +793,7 @@ class LauncherEngine:
         expected = (expected_sha1 or "").strip().lower()
         for attempt in range(1, max(1, retries) + 1):
             try:
-                req = Request(url, headers={"User-Agent": "NeoLauncher/1.4.0"})
+                req = Request(url, headers={"User-Agent": "NeoLauncher/1.4.1"})
                 hasher = hashlib.sha1() if expected else None
                 with urlopen(req, timeout=timeout) as resp, open(part, "wb") as out:
                     while True:

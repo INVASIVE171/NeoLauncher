@@ -435,8 +435,12 @@ class LauncherBridge(QObject):
 
     @Slot(str)
     def openExternalUrl(self, url: str) -> None:
-        if url:
-            QDesktopServices.openUrl(QUrl(url))
+        raw = str(url or "").strip()
+        if not raw:
+            return
+        parsed = QUrl(raw)
+        if parsed.scheme().lower() in ("http", "https"):
+            QDesktopServices.openUrl(parsed)
 
     @Slot(str)
     def checkForUpdates(self, repo_override: str) -> None:
@@ -479,6 +483,8 @@ class LauncherBridge(QObject):
         target = Path(path_str) if path_str else self.engine.mc_dir
         if not target.exists():
             target = self.engine.mc_dir
+        if target.is_file() and target.suffix.lower() not in (".log", ".txt"):
+            target = target.parent
         try:
             os.startfile(str(target))  # type: ignore[attr-defined]
         except Exception:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import os
@@ -12,11 +13,11 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.error import HTTPError
-from urllib.parse import unquote
+from urllib.parse import unquote, urlparse
 from urllib.request import Request, urlopen
 
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 
 
 def load_app_meta(base_dir: Path) -> dict[str, str]:
@@ -197,6 +198,13 @@ def check_github_update(
     chosen_url = ""
     chosen_kind = "source_zip"
     chosen_name = ""
+    chosen_sha256 = ""
+
+    def _extract_sha256(asset_obj: dict[str, Any]) -> str:
+        dig = str(asset_obj.get("digest") or "").strip().lower()
+        if dig.startswith("sha256:"):
+            return dig[7:]
+        return ""
 
     # Prefer tailored assets depending on runtime mode
     for a in assets:
@@ -214,11 +222,13 @@ def check_github_update(
             chosen_url = dl
             chosen_kind = "exe_zip"
             chosen_name = a["name"]
+            chosen_sha256 = _extract_sha256(a)
             break
         if not is_frozen and aname.endswith(".zip") and ("app" in aname or "update" in aname or "source" in aname):
             chosen_url = dl
             chosen_kind = "app_zip"
             chosen_name = a["name"]
+            chosen_sha256 = _extract_sha256(a)
             break
 
     # Secondary fallback: for frozen mode, NeoLauncherSetup.exe; for source mode, GitHub zipball
@@ -229,6 +239,7 @@ def check_github_update(
                 chosen_url = str(a.get("browser_download_url") or "")
                 chosen_kind = "setup_exe"
                 chosen_name = a["name"]
+                chosen_sha256 = _extract_sha256(a)
                 break
 
     if not chosen_url:
@@ -249,6 +260,7 @@ def check_github_update(
         "downloadUrl": chosen_url,
         "downloadKind": chosen_kind,
         "assetName": chosen_name,
+        "expectedSha256": chosen_sha256,
         "canSelfUpdate": bool(chosen_url) and (not is_frozen or chosen_kind in ("exe_zip", "setup_exe")),
     }
 
@@ -279,15 +291,54 @@ def _find_payload_root(extract_dir: Path) -> Path:
     return extract_dir
 
 
+def _validate_update_url(url: str) -> None:
+    parsed = urlparse(str(url or "").strip())
+    if parsed.scheme.lower() != "https":
+        raise RuntimeError("Обновление разрешено скачивать только по HTTPS.")
+    host = (parsed.hostname or "").lower()
+    allowed = (
+        host == "github.com"
+        or host == "api.github.com"
+        or host.endswith(".githubusercontent.com")
+    )
+    if not allowed:
+        raise RuntimeError(f"Недоверенный источник обновления: {host}")
+
+
+def _verify_sha256(file_path: Path, expected_sha256: str) -> None:
+    exp = str(expected_sha256 or "").strip().lower()
+    if exp.startswith("sha256:"):
+        exp = exp[7:]
+    if not exp:
+        return
+    h = hashlib.sha256()
+    with open(file_path, "rb") as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    actual = h.hexdigest().lower()
+    if actual != exp:
+        raise RuntimeError(f"Проверка целостности SHA256 не пройдена ({actual[:12]} != {exp[:12]}).")
+
+
+def _ps_single_quote(val: str) -> str:
+    return "'" + str(val).replace("'", "''") + "'"
+
+
 def download_and_prepare_update(
     download_url: str,
     download_kind: str,
     app_dir: Path,
     on_progress: Optional[Callable[[str, int], None]] = None,
+    expected_sha256: str = "",
 ) -> dict[str, Any]:
     def prog(msg: str, pct: int) -> None:
         if on_progress:
             on_progress(msg, pct)
+
+    _validate_update_url(download_url)
 
     is_frozen = bool(getattr(sys, "frozen", False))
     prog("Загрузка обновления с GitHub...", 20)
@@ -301,6 +352,14 @@ def download_and_prepare_update(
     )
     with urlopen(req, timeout=60) as resp, open(dl_file, "wb") as out:
         shutil.copyfileobj(resp, out)
+
+    if expected_sha256:
+        prog("Проверка целостности SHA256...", 45)
+        try:
+            _verify_sha256(dl_file, expected_sha256)
+        except Exception:
+            shutil.rmtree(tmp_root, ignore_errors=True)
+            raise
 
     if download_kind == "setup_exe":
         prog("Запуск установщика обновления...", 90)
@@ -373,14 +432,18 @@ def download_and_prepare_update(
         raise RuntimeError("В релизе не найден архив с NeoLauncher.exe для автообновления. Скачайте релиз вручную с GitHub.")
 
     ps_script = tmp_root / "apply_update.ps1"
+    ps_src = _ps_single_quote(f"{payload_root}\\*")
+    ps_dst = _ps_single_quote(str(exe_dir))
+    ps_exe = _ps_single_quote(f"{exe_dir}\\NeoLauncher.exe")
+    ps_tmp = _ps_single_quote(str(tmp_root))
     ps_script.write_text(
         f"""
 $pidToWait = {os.getpid()}
 while (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 300 }}
 Start-Sleep -Milliseconds 400
-Copy-Item -Path "{payload_root}\\*" -Destination "{exe_dir}" -Recurse -Force
-Start-Process -FilePath "{exe_dir}\\NeoLauncher.exe" -WorkingDirectory "{exe_dir}"
-Remove-Item -Path "{tmp_root}" -Recurse -Force -ErrorAction SilentlyContinue
+Copy-Item -LiteralPath (Get-Item -Path {ps_src}).FullName -Destination {ps_dst} -Recurse -Force
+Start-Process -FilePath {ps_exe} -WorkingDirectory {ps_dst}
+Remove-Item -LiteralPath {ps_tmp} -Recurse -Force -ErrorAction SilentlyContinue
 """.strip(),
         encoding="utf-8",
     )
