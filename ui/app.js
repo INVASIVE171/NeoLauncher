@@ -306,6 +306,14 @@ function switchView(viewName) {
   }
 }
 
+function _setAvatarContent(el, username) {
+  if (!el) return;
+  const name = String(username || "Player").trim();
+  const initials = esc(name.slice(0, 2).toUpperCase());
+  const headUrl = `https://minotar.net/helm/${encodeURIComponent(name)}/64.png`;
+  el.innerHTML = `<img class="avatar-img" src="${headUrl}" alt="${initials}" onerror="this.parentElement.textContent='${initials}'" />`;
+}
+
 function renderAccountSidebar() {
   const acc = state.accounts.find((a) => a.selected) || state.accounts[0];
   const nameEl = document.getElementById("sidebarUsername");
@@ -314,12 +322,12 @@ function renderAccountSidebar() {
   if (!acc) {
     nameEl.textContent = "Player";
     typeEl.textContent = "Offline";
-    avEl.textContent = "PL";
+    _setAvatarContent(avEl, "Player");
     return;
   }
   nameEl.textContent = acc.displayName;
   typeEl.textContent = acc.type === "microsoft" ? "Microsoft • Лицензия" : "Offline / Free";
-  avEl.textContent = acc.displayName.slice(0, 2).toUpperCase();
+  _setAvatarContent(avEl, acc.displayName);
 }
 
 function renderHeroAndDock() {
@@ -691,13 +699,14 @@ function renderAccountsModal() {
     const row = document.createElement("div");
     row.className = `account-row ${acc.selected ? "selected" : ""}`;
     row.innerHTML = `
-      <div class="avatar-box">${esc(acc.displayName.slice(0, 2).toUpperCase())}</div>
+      <div class="avatar-box" data-avatar="${esc(acc.displayName)}">${esc(acc.displayName.slice(0, 2).toUpperCase())}</div>
       <div class="account-info">
         <div class="account-name">${esc(acc.displayName)}</div>
         <div class="account-type">${acc.type === "microsoft" ? "Microsoft" : "Offline"} • ${esc(acc.source)}</div>
       </div>
       ${acc.source === "neo" ? `<button class="ghost-btn" data-del="${esc(acc.uuid)}">✕</button>` : ""}
     `;
+    _setAvatarContent(row.querySelector(".avatar-box"), acc.displayName);
     row.onclick = (e) => {
       if (e.target.dataset.del) {
         bridge.removeOfflineAccount(e.target.dataset.del, (raw) => {
@@ -908,7 +917,7 @@ function runCfSearch(index = 0) {
   state.cfIndex = Math.max(0, index);
   const grid = document.getElementById("cfModsGrid");
   const isMr = state.cfSource === "modrinth";
-  grid.innerHTML = `<div class="empty-hint">Загрузка каталога ${isMr ? "Modrinth" : "CurseForge"}...</div>`;
+  grid.innerHTML = Array.from({ length: 8 }, () => `<div class="cf-skeleton"></div>`).join("");
 
   const query = document.getElementById("cfSearchInput").value.trim();
   const mcVer = document.getElementById("cfMcVersionSelect").value;
@@ -935,7 +944,15 @@ function renderCfModsGrid() {
     const installed = !isMr && isModInstalledInTarget(m);
     const loadersHtml = (m.loaders || m.categories || [])
       .slice(0, 3)
-      .map((l) => `<span class="ver-tag">${esc(l)}</span>`)
+      .map((l) => {
+        const low = String(l).toLowerCase();
+        let cls = "ver-tag";
+        if (low.includes("fabric")) cls += " ver-tag-fabric";
+        else if (low.includes("neoforge")) cls += " ver-tag-neoforge";
+        else if (low.includes("forge")) cls += " ver-tag-forge";
+        else if (low.includes("quilt")) cls += " ver-tag-quilt";
+        return `<span class="${cls}">${esc(l)}</span>`;
+      })
       .join("");
     const logo = m.logoUrl || m.iconUrl || "../assets/icon.svg";
     const name = m.name || m.title || "";
