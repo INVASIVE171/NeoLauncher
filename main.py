@@ -26,7 +26,9 @@ from curseforge_service import (
     search_curseforge_mods,
     update_version_profile,
 )
+from java_service import install_adoptium_java
 from launcher_core import LauncherEngine, get_system_ram_mb
+from modrinth_service import get_modrinth_versions, install_modrinth_item, search_modrinth
 from updater_service import (
     APP_VERSION,
     check_github_update,
@@ -59,6 +61,12 @@ class LauncherBridge(QObject):
     updateProgress = Signal(str, int)
     updateInstallResult = Signal(str)
     restartRequested = Signal(str, str)
+    crashReportReady = Signal(str)
+    javaInstallProgress = Signal(str, int)
+    javaInstallFinished = Signal(str)
+    mrSearchResult = Signal(str)
+    mrVersionsResult = Signal(str)
+    mrInstallFinished = Signal(str)
 
     def __init__(self, window: "LauncherWindow", engine: LauncherEngine) -> None:
         super().__init__(window)
@@ -403,6 +411,12 @@ class LauncherBridge(QObject):
 
             def on_exit(code: int) -> None:
                 self.gameExited.emit(code)
+                if code != 0:
+                    try:
+                        report = self.engine.analyze_crash(version_id, code)
+                        self.crashReportReady.emit(json.dumps(report, ensure_ascii=False))
+                    except Exception:
+                        pass
 
             self.engine.launch_version(
                 version_id=version_id,
@@ -498,6 +512,102 @@ class LauncherBridge(QObject):
             self.engine.save_config({"customJavaPath": chosen})
             return json.dumps({"ok": True, "path": chosen}, ensure_ascii=False)
         return json.dumps({"ok": False})
+
+    @Slot(result=str)
+    def clearLauncherCache(self) -> str:
+        try:
+            cache_dir = BASE_DIR.parent / "cache"
+            res = self.engine.clear_cache(launcher_cache_dir=cache_dir)
+            return json.dumps(res, ensure_ascii=False)
+        except Exception as exc:
+            return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
+
+    @Slot(int)
+    def installJava(self, major_version: int) -> None:
+        def worker() -> None:
+            try:
+                res = install_adoptium_java(
+                    mc_dir=self.engine.mc_dir,
+                    major_version=int(major_version),
+                    on_progress=lambda m, p: self.javaInstallProgress.emit(m, p),
+                )
+                res["javaRuntimes"] = self.engine.get_java_runtimes()
+                self.javaInstallFinished.emit(json.dumps(res, ensure_ascii=False))
+            except Exception as exc:
+                self.javaInstallFinished.emit(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    @Slot(str, str, str, str, int)
+    def searchModrinth(
+        self, query: str, mc_version: str, mod_loader: str, project_type: str, index: int
+    ) -> None:
+        def worker() -> None:
+            try:
+                res = search_modrinth(
+                    query=query,
+                    mc_version=mc_version,
+                    mod_loader=mod_loader,
+                    project_type=project_type or "mod",
+                    index=index or 0,
+                    limit=24,
+                )
+                self.mrSearchResult.emit(json.dumps({"projectType": project_type or "mod", **res}, ensure_ascii=False))
+            except Exception as exc:
+                self.mrSearchResult.emit(
+                    json.dumps({"ok": False, "projectType": project_type or "mod", "error": str(exc)}, ensure_ascii=False)
+                )
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    @Slot(str, str, str, str)
+    def getModrinthVersions(self, project_id: str, mc_version: str, mod_loader: str, project_type: str) -> None:
+        def worker() -> None:
+            try:
+                versions = get_modrinth_versions(
+                    project_id=project_id,
+                    mc_version=mc_version,
+                    mod_loader=mod_loader,
+                    project_type=project_type or "mod",
+                )
+                self.mrVersionsResult.emit(
+                    json.dumps({"ok": True, "projectId": project_id, "versions": versions}, ensure_ascii=False)
+                )
+            except Exception as exc:
+                self.mrVersionsResult.emit(
+                    json.dumps({"ok": False, "projectId": project_id, "error": str(exc)}, ensure_ascii=False)
+                )
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    @Slot(str, str, str, str, str, str)
+    def installModrinthItem(
+        self,
+        profile_name: str,
+        project_id: str,
+        version_id: str,
+        mc_version: str,
+        mod_loader: str,
+        project_type: str,
+    ) -> None:
+        def worker() -> None:
+            try:
+                res = install_modrinth_item(
+                    mc_dir=self.engine.mc_dir,
+                    profile_name=profile_name,
+                    project_id=project_id,
+                    version_id=version_id,
+                    mc_version=mc_version,
+                    mod_loader=mod_loader,
+                    project_type=project_type or "mod",
+                    on_progress=lambda m, p: self.cfInstallProgress.emit(m, p),
+                )
+                res["versions"] = self.engine.get_versions()
+                self.mrInstallFinished.emit(json.dumps(res, ensure_ascii=False))
+            except Exception as exc:
+                self.mrInstallFinished.emit(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+
+        threading.Thread(target=worker, daemon=True).start()
 
     @Slot()
     def startWindowDrag(self) -> None:

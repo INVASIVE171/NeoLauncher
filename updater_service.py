@@ -16,7 +16,7 @@ from urllib.parse import unquote
 from urllib.request import Request, urlopen
 
 
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 
 
 def load_app_meta(base_dir: Path) -> dict[str, str]:
@@ -253,6 +253,17 @@ def check_github_update(
     }
 
 
+def _safe_extract_zip(zf: zipfile.ZipFile, dest_dir: Path) -> None:
+    """Extract zip archive safely, blocking zip-slip path traversal."""
+    dest_resolved = dest_dir.resolve()
+    dest_resolved.mkdir(parents=True, exist_ok=True)
+    for member in zf.infolist():
+        target = (dest_resolved / member.filename).resolve()
+        if target != dest_resolved and dest_resolved not in target.parents:
+            raise RuntimeError(f"Небезопасный путь в архиве обновления: {member.filename}")
+    zf.extractall(dest_resolved)
+
+
 def _find_payload_root(extract_dir: Path) -> Path:
     """Handle GitHub zipballs (single top-level folder) or flat app.zip."""
     if (extract_dir / "main.py").exists() or (extract_dir / "NeoLauncher.exe").exists():
@@ -299,24 +310,59 @@ def download_and_prepare_update(
     prog("Распаковка файлов обновления...", 55)
     ext_dir = tmp_root / "extracted"
     with zipfile.ZipFile(dl_file, "r") as zf:
-        zf.extractall(ext_dir)
+        _safe_extract_zip(zf, ext_dir)
     payload_root = _find_payload_root(ext_dir)
 
     if not is_frozen:
         if not (payload_root / "main.py").exists():
             raise RuntimeError("В архиве обновления не найден main.py")
-        prog("Применение обновления...", 85)
-        for item_name in ("main.py", "launcher_core.py", "curseforge_service.py", "updater_service.py", "app_meta.json"):
-            src = payload_root / item_name
-            if src.is_file():
-                shutil.copy2(src, app_dir / item_name)
-        for dir_name in ("ui", "assets"):
-            src_d = payload_root / dir_name
-            if src_d.is_dir():
-                dst_d = app_dir / dir_name
-                if dst_d.exists():
-                    shutil.rmtree(dst_d)
-                shutil.copytree(src_d, dst_d)
+        prog("Создание резервной копии и применение обновления...", 80)
+        backup_dir = tmp_root / "backup"
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        file_names = (
+            "main.py",
+            "launcher_core.py",
+            "curseforge_service.py",
+            "modrinth_service.py",
+            "java_service.py",
+            "updater_service.py",
+            "app_meta.json",
+        )
+        dir_names = ("ui", "assets")
+
+        try:
+            for item_name in file_names:
+                dst = app_dir / item_name
+                if dst.is_file():
+                    shutil.copy2(dst, backup_dir / item_name)
+                src = payload_root / item_name
+                if src.is_file():
+                    shutil.copy2(src, dst)
+            for dir_name in dir_names:
+                src_d = payload_root / dir_name
+                if src_d.is_dir():
+                    dst_d = app_dir / dir_name
+                    bak_d = backup_dir / dir_name
+                    if dst_d.exists():
+                        shutil.copytree(dst_d, bak_d)
+                        shutil.rmtree(dst_d)
+                    shutil.copytree(src_d, dst_d)
+        except Exception as exc:
+            # Rollback from backup if any copy failed
+            for item_name in file_names:
+                bak = backup_dir / item_name
+                if bak.is_file():
+                    shutil.copy2(bak, app_dir / item_name)
+            for dir_name in dir_names:
+                bak_d = backup_dir / dir_name
+                if bak_d.is_dir():
+                    dst_d = app_dir / dir_name
+                    if dst_d.exists():
+                        shutil.rmtree(dst_d, ignore_errors=True)
+                    shutil.copytree(bak_d, dst_d)
+            shutil.rmtree(tmp_root, ignore_errors=True)
+            raise RuntimeError(f"Ошибка применения обновления (выполнен откат): {exc}") from exc
+
         shutil.rmtree(tmp_root, ignore_errors=True)
         prog("Обновление установлено! Перезапуск...", 100)
         return {"ok": True, "restartRequired": True, "relaunchExe": sys.executable, "relaunchArgs": [str(app_dir / "main.py")]}

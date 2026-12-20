@@ -750,11 +750,52 @@ class LauncherEngine:
                 merged[k] = v
         return merged
 
-    def _download_file(self, url: str, dest: Path) -> None:
+    def _download_file(
+        self,
+        url: str,
+        dest: Path,
+        expected_sha1: Optional[str] = None,
+        retries: int = 3,
+        timeout: int = 30,
+    ) -> None:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        req = Request(url, headers={"User-Agent": "TL-Neo-Launcher/1.0"})
-        with urlopen(req, timeout=30) as resp, open(dest, "wb") as out:
-            shutil.copyfileobj(resp, out)
+        last_exc: Optional[Exception] = None
+        part = dest.with_name(f"{dest.name}.{threading.get_ident()}.part")
+        expected = (expected_sha1 or "").strip().lower()
+        for attempt in range(1, max(1, retries) + 1):
+            try:
+                req = Request(url, headers={"User-Agent": "NeoLauncher/1.4.0"})
+                hasher = hashlib.sha1() if expected else None
+                with urlopen(req, timeout=timeout) as resp, open(part, "wb") as out:
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        if hasher is not None:
+                            hasher.update(chunk)
+                if hasher is not None and hasher.hexdigest().lower() != expected:
+                    raise ValueError(f"SHA1 mismatch for {dest.name}")
+                os.replace(part, dest)
+                return
+            except Exception as exc:
+                last_exc = exc
+                part.unlink(missing_ok=True)
+                if attempt < retries:
+                    time.sleep(0.35 * attempt)
+        if last_exc:
+            raise last_exc
+
+    @staticmethod
+    def _file_sha1(path: Path) -> str:
+        h = hashlib.sha1()
+        with open(path, "rb") as fh:
+            while True:
+                chunk = fh.read(65536)
+                if not chunk:
+                    break
+                h.update(chunk)
+        return h.hexdigest().lower()
 
     def _resolve_library_path(self, rel_path: str) -> Path:
         norm = rel_path.replace("\\", "/").lstrip("/")
@@ -884,29 +925,22 @@ class LauncherEngine:
 
                 cp_entries: list[str] = []
                 libs = vjson.get("libraries", [])
-                total_libs = max(1, len(libs))
+                download_tasks: list[tuple[str, list[str], Path, Optional[str]]] = []
+                native_extractions: list[tuple[Path, list[str]]] = []
 
-                for idx, lib in enumerate(libs):
+                for lib in libs:
                     if not check_rules(lib.get("rules")):
                         continue
-
-                    pct = 20 + int((idx / total_libs) * 55)
-                    if idx % 10 == 0:
-                        on_progress(f"Проверка библиотек ({idx}/{total_libs})...", pct)
 
                     artifact = (lib.get("downloads") or {}).get("artifact") or lib.get("artifact")
                     if isinstance(artifact, dict) and artifact.get("path"):
                         lib_path = self._resolve_library_path(artifact["path"])
+                        sha1 = artifact.get("sha1")
                         if not lib_path.exists() and artifact.get("url"):
-                            on_log(f"[TL Neo] Загрузка библиотеки: {lib.get('name', lib_path.name)}")
-                            try:
-                                self._download_file(artifact["url"], lib_path)
-                            except Exception as exc:
-                                on_log(f"[TL Neo][WARN] Не удалось скачать {artifact['url']}: {exc}")
-                        if lib_path.exists():
-                            s = str(lib_path)
-                            if s not in cp_entries:
-                                cp_entries.append(s)
+                            download_tasks.append((lib.get("name", lib_path.name), [artifact["url"]], lib_path, sha1))
+                        s = str(lib_path)
+                        if s not in cp_entries:
+                            cp_entries.append(s)
                     elif lib.get("name") and not lib.get("natives"):
                         rel_mvn = maven_to_path(lib["name"])
                         lib_path = self._resolve_library_path(rel_mvn)
@@ -915,17 +949,10 @@ class LauncherEngine:
                             if lib.get("url"):
                                 base_urls.append(str(lib["url"]).rstrip("/") + "/")
                             base_urls.extend(["https://libraries.minecraft.net/", "https://repo1.maven.org/maven2/"])
-                            for base in base_urls:
-                                try:
-                                    on_log(f"[TL Neo] Загрузка библиотеки: {lib['name']}")
-                                    self._download_file(base + rel_mvn, lib_path)
-                                    break
-                                except Exception:
-                                    lib_path.unlink(missing_ok=True)
-                        if lib_path.exists():
-                            s = str(lib_path)
-                            if s not in cp_entries:
-                                cp_entries.append(s)
+                            download_tasks.append((lib["name"], [b + rel_mvn for b in base_urls], lib_path, None))
+                        s = str(lib_path)
+                        if s not in cp_entries:
+                            cp_entries.append(s)
 
                     # Natives classifier handling (for older MC versions)
                     natives_map = lib.get("natives")
@@ -936,13 +963,49 @@ class LauncherEngine:
                         if isinstance(nat_info, dict) and nat_info.get("path"):
                             nat_path = self._resolve_library_path(nat_info["path"])
                             if not nat_path.exists() and nat_info.get("url"):
-                                try:
-                                    self._download_file(nat_info["url"], nat_path)
-                                except Exception:
-                                    pass
+                                download_tasks.append(
+                                    (f"{lib.get('name', nat_path.name)} (natives)", [nat_info["url"]], nat_path, nat_info.get("sha1"))
+                                )
                             exclude = (lib.get("extract") or {}).get("exclude", [])
-                            self._extract_natives(nat_path, natives_java, exclude)
+                            native_extractions.append((nat_path, exclude))
 
+                if download_tasks:
+                    total_dl = len(download_tasks)
+                    done_dl = 0
+                    failed_libs: list[str] = []
+                    on_log(f"[NeoLauncher] Параллельная загрузка библиотек ({total_dl} шт.)...")
+
+                    def _dl_lib(task: tuple[str, list[str], Path, Optional[str]]) -> tuple[str, bool, str]:
+                        label, urls, dest, sha1 = task
+                        last_err = ""
+                        for u in urls:
+                            try:
+                                self._download_file(u, dest, expected_sha1=sha1, retries=2)
+                                return (label, True, "")
+                            except Exception as exc:
+                                last_err = str(exc)
+                                dest.unlink(missing_ok=True)
+                        return (label, False, last_err)
+
+                    with ThreadPoolExecutor(max_workers=8) as pool:
+                        futs = [pool.submit(_dl_lib, t) for t in download_tasks]
+                        for fut in as_completed(futs):
+                            done_dl += 1
+                            label, ok, err = fut.result()
+                            if not ok:
+                                failed_libs.append(f"{label}: {err}")
+                                on_log(f"[NeoLauncher][WARN] Не удалось скачать {label}: {err}")
+                            pct = 20 + int((done_dl / total_dl) * 55)
+                            on_progress(f"Загрузка библиотек ({done_dl}/{total_dl})...", pct)
+                    if failed_libs:
+                        on_log(f"[NeoLauncher][WARN] Не удалось загрузить {len(failed_libs)} библ., попытка запуска продолжится.")
+                else:
+                    on_progress("Все библиотеки на месте", 75)
+
+                for nat_path, exclude in native_extractions:
+                    self._extract_natives(nat_path, natives_java, exclude)
+
+                cp_entries = [p for p in cp_entries if Path(p).exists()]
                 cp_entries.append(str(client_jar))
                 classpath = os.pathsep.join(cp_entries)
 
@@ -953,8 +1016,8 @@ class LauncherEngine:
                 asset_index_id = asset_index_info.get("id") or vjson.get("assets") or "legacy"
                 index_file = assets_dir / "indexes" / f"{asset_index_id}.json"
                 if not index_file.exists() and asset_index_info.get("url"):
-                    on_log(f"[TL Neo] Загрузка индекса ресурсов {asset_index_id}...")
-                    self._download_file(asset_index_info["url"], index_file)
+                    on_log(f"[NeoLauncher] Загрузка индекса ресурсов {asset_index_id}...")
+                    self._download_file(asset_index_info["url"], index_file, expected_sha1=asset_index_info.get("sha1"))
 
                 if index_file.exists():
                     try:
@@ -968,7 +1031,7 @@ class LauncherEngine:
                                 if not obj_path.exists():
                                     missing_objs.append((h, obj_path))
                         if missing_objs:
-                            on_log(f"[TL Neo] Загрузка недостающих ресурсов ({len(missing_objs)} файлов)...")
+                            on_log(f"[NeoLauncher] Загрузка недостающих ресурсов ({len(missing_objs)} файлов)...")
                             total_m = len(missing_objs)
                             done_m = 0
                             with ThreadPoolExecutor(max_workers=12) as pool:
@@ -977,6 +1040,8 @@ class LauncherEngine:
                                         self._download_file,
                                         f"https://resources.download.minecraft.net/{h[:2]}/{h}",
                                         p,
+                                        h,
+                                        2,
                                     )
                                     for h, p in missing_objs
                                 ]
@@ -995,7 +1060,7 @@ class LauncherEngine:
                 # Account credentials
                 creds = self._resolve_account_credentials()
                 ram_mb = int(self.config.get("ramMb", 4096))
-                if is_modpack and (ta.get("modpack") or {}).get("modpackMemory"):
+                if (ta.get("modpack") or {}).get("modpackMemory"):
                     try:
                         override_ram = int((ta.get("modpack") or {}).get("memory") or 0)
                         if override_ram >= 512:
@@ -1151,3 +1216,117 @@ class LauncherEngine:
             self.game_process.terminate()
             return True
         return False
+
+    def clear_cache(self, launcher_cache_dir: Optional[Path] = None) -> dict[str, Any]:
+        removed_bytes = 0
+        removed_items = 0
+        targets: list[Path] = []
+        if launcher_cache_dir and launcher_cache_dir.exists():
+            targets.append(launcher_cache_dir)
+        for t in targets:
+            for item in list(t.iterdir()):
+                try:
+                    if item.is_dir():
+                        for f in item.rglob("*"):
+                            if f.is_file():
+                                removed_bytes += f.stat().st_size
+                                removed_items += 1
+                        shutil.rmtree(item, ignore_errors=True)
+                    else:
+                        removed_bytes += item.stat().st_size
+                        removed_items += 1
+                        item.unlink(missing_ok=True)
+                except Exception:
+                    pass
+        # Clean stray .part files under libraries/assets
+        for sub in ("libraries", "assets"):
+            sub_dir = self.mc_dir / sub
+            if sub_dir.exists():
+                for part in sub_dir.rglob("*.part"):
+                    try:
+                        removed_bytes += part.stat().st_size
+                        removed_items += 1
+                        part.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+        return {
+            "ok": True,
+            "removedItems": removed_items,
+            "freedMb": round(removed_bytes / (1024 * 1024), 2),
+        }
+
+    def analyze_crash(self, version_id: str, exit_code: int) -> dict[str, Any]:
+        version_dir = self.mc_dir / "versions" / version_id
+        search_roots = [version_dir, self.mc_dir]
+        latest_report: Optional[Path] = None
+        for root in search_roots:
+            cr_dir = root / "crash-reports"
+            if cr_dir.is_dir():
+                reports = sorted(cr_dir.glob("crash-*.txt"), key=lambda p: p.stat().st_mtime, reverse=True)
+                if reports:
+                    latest_report = reports[0]
+                    break
+
+        latest_log: Optional[Path] = None
+        for root in search_roots:
+            cand = root / "logs" / "latest.log"
+            if cand.is_file():
+                latest_log = cand
+                break
+
+        content = ""
+        source_path = ""
+        if latest_report:
+            try:
+                content = latest_report.read_text(encoding="utf-8", errors="replace")
+                source_path = str(latest_report)
+            except Exception:
+                pass
+        if not content and latest_log:
+            try:
+                content = latest_log.read_text(encoding="utf-8", errors="replace")[-16000:]
+                source_path = str(latest_log)
+            except Exception:
+                pass
+
+        low = content.lower()
+        title = f"Игра завершилась с ошибкой (код {exit_code})"
+        summary = "Не удалось автоматически определить причину сбоя. Откройте лог для подробностей."
+        hint = "Проверьте версию Java, выделенную память и совместимость установленных модов."
+
+        if "outofmemoryerror" in low or "java heap space" in low:
+            title = "Нехватка оперативной памяти (OutOfMemoryError)"
+            summary = "JVM не хватило выделенной RAM для загрузки мира или модов."
+            hint = "Увеличьте выделение RAM в настройках лаунчера или в свойствах профиля."
+        elif "unsupportedclassversionerror" in low or "has been compiled by a more recent version of the java runtime" in low:
+            title = "Несовместимая версия Java"
+            summary = "Выбранная версия Java слишком старая для этой версии Minecraft или модов."
+            hint = "Выберите или скачайте Java 21 (для MC 1.20.5+) / Java 17 (для MC 1.18–1.20.4) в настройках."
+        elif "modresolutionexception" in low or "incompatible mods found" in low or "missing or unsupported mandatory dependencies" in low:
+            title = "Конфликт или нехватка зависимостей модов"
+            summary = "Один из модов требует другую библиотеку или несовместимую версию загрузчика."
+            hint = "Проверьте список модов в профиле, обновите загрузчик или удалите конфликтующий мод."
+        elif "classnotfoundexception" in low or "noclassdeffounderror" in low:
+            title = "Отсутствует библиотека или класс"
+            summary = "Не удалось найти нужный класс при запуске (часто из-за недокачанной библиотеки или мода)."
+            hint = "Попробуйте запустить игру ещё раз — лаунчер проверит и докачает недостающие файлы."
+        elif "mixin" in low and ("injection" in low or "apply failed" in low or "critical injection failure" in low):
+            title = "Ошибка Mixin при загрузке модов"
+            summary = "Два или более мода конфликтуют при модификации кода Minecraft."
+            hint = "Отключите недавно добавленные моды или обновите их до последних версий."
+        elif "glfw error" in low or "pixel format not accelerated" in low or "opengl" in low:
+            title = "Ошибка видеодрайвера / OpenGL"
+            summary = "Не удалось инициализировать графический контекст."
+            hint = "Обновите драйверы видеокарты и проверьте, что игра запускается на дискретной GPU."
+
+        excerpt = "\n".join(content.splitlines()[-35:]) if content else ""
+        return {
+            "ok": True,
+            "exitCode": exit_code,
+            "versionId": version_id,
+            "title": title,
+            "summary": summary,
+            "hint": hint,
+            "sourcePath": source_path,
+            "excerpt": excerpt,
+        }
