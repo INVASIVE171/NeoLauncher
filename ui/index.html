@@ -86,7 +86,7 @@
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
             <span data-i18n="openFolder">Папка игры</span>
           </button>
-          <div class="version-foot" id="appVersionTag">NeoLauncher v1.3.0</div>
+          <div class="version-foot" id="appVersionTag">NeoLauncher v1.4.0</div>
         </div>
       </aside>
 
@@ -191,6 +191,10 @@
           </div>
 
           <div class="content-subbar-wrap">
+            <div class="filter-tabs" id="cfSourceTabs">
+              <button class="filter-pill active" data-source="curseforge">CurseForge</button>
+              <button class="filter-pill" data-source="modrinth">Modrinth</button>
+            </div>
             <div class="filter-tabs" id="cfCategoryTabs">
               <button class="filter-pill active" data-classid="6">Моды</button>
               <button class="filter-pill" data-classid="12">Ресурспаки</button>
@@ -446,6 +450,19 @@
                   <button class="ghost-btn" id="browseJavaBtn" data-i18n="browse">Обзор</button>
                   <button class="ghost-btn" id="clearJavaBtn">✕</button>
                 </div>
+                <div class="path-row" style="margin-top:8px;">
+                  <button type="button" class="ghost-btn" id="installJava8Btn">Установить Java 8</button>
+                  <button type="button" class="ghost-btn" id="installJava17Btn">Установить Java 17</button>
+                  <button type="button" class="ghost-btn" id="installJava21Btn">Установить Java 21</button>
+                </div>
+                <div class="muted-text" id="javaStatusLabel">Eclipse Temurin JRE (Windows x64)</div>
+              </div>
+              <div class="field-group">
+                <label>Кэш и временные файлы</label>
+                <div class="path-row">
+                  <button type="button" class="ghost-btn" id="clearCacheBtn">Очистить кэш лаунчера</button>
+                  <span class="muted-text" id="cacheStatusLabel"></span>
+                </div>
               </div>
               <div class="divider"></div>
               <div class="field-group">
@@ -679,6 +696,26 @@
       <div class="modal-footer-actions">
         <button type="button" class="ghost-btn" id="openReleasePageBtn">Открыть на GitHub</button>
         <button type="button" class="primary-btn" id="installUpdateBtn">Обновить сейчас</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Crash Report Modal -->
+  <div class="modal-backdrop hidden" id="crashModal">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h3 id="crashModalTitle">Игра завершилась с ошибкой</h3>
+        <button class="icon-close" id="closeCrashModalBtn">✕</button>
+      </div>
+      <div class="muted-text" id="crashModalSummary">—</div>
+      <div class="field-group" style="margin-top:10px;">
+        <label>Рекомендация</label>
+        <div id="crashModalHint" style="font-size:13px;line-height:1.45;">—</div>
+      </div>
+      <pre class="update-notes" id="crashExcerptBox" style="max-height:220px;"></pre>
+      <div class="modal-footer-actions">
+        <button type="button" class="ghost-btn" id="openCrashLogBtn">Открыть лог</button>
+        <button type="button" class="primary-btn" id="dismissCrashModalBtn">Понятно</button>
       </div>
     </div>
   </div>

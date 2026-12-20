@@ -897,43 +897,60 @@ function resolveInstallTarget() {
   return { profileName: autoName, mcVer, loader, autoCreate: true };
 }
 
+function _cfClassToMrType(classId) {
+  if (Number(classId) === 12) return "resourcepack";
+  if (Number(classId) === 6552) return "shader";
+  return "mod";
+}
+
 function runCfSearch(index = 0) {
   if (!bridge) return;
   state.cfIndex = Math.max(0, index);
   const grid = document.getElementById("cfModsGrid");
-  grid.innerHTML = `<div class="empty-hint">Загрузка каталога CurseForge...</div>`;
+  const isMr = state.cfSource === "modrinth";
+  grid.innerHTML = `<div class="empty-hint">Загрузка каталога ${isMr ? "Modrinth" : "CurseForge"}...</div>`;
 
   const query = document.getElementById("cfSearchInput").value.trim();
   const mcVer = document.getElementById("cfMcVersionSelect").value;
   const loader = state.cfClassId === 6 ? document.getElementById("cfLoaderSelect").value : "";
   const sortField = Number(document.getElementById("cfSortSelect").value) || 2;
-  bridge.searchCurseForge(query, mcVer, loader, sortField, state.cfIndex, state.cfClassId);
+  if (isMr && bridge.searchModrinth) {
+    bridge.searchModrinth(query, mcVer, loader, _cfClassToMrType(state.cfClassId), state.cfIndex);
+  } else {
+    bridge.searchCurseForge(query, mcVer, loader, sortField, state.cfIndex, state.cfClassId);
+  }
 }
 
 function renderCfModsGrid() {
   const grid = document.getElementById("cfModsGrid");
   grid.innerHTML = "";
+  const isMr = state.cfSource === "modrinth";
   if (!state.cfMods.length) {
-    grid.innerHTML = `<div class="empty-hint">По вашему запросу моды не найдены</div>`;
+    grid.innerHTML = `<div class="empty-hint">По вашему запросу ничего не найдено</div>`;
     return;
   }
   state.cfMods.forEach((m) => {
     const card = document.createElement("div");
     card.className = "cf-card";
-    const installed = isModInstalledInTarget(m);
-    const loadersHtml = (m.loaders || [])
+    const installed = !isMr && isModInstalledInTarget(m);
+    const loadersHtml = (m.loaders || m.categories || [])
       .slice(0, 3)
       .map((l) => `<span class="ver-tag">${esc(l)}</span>`)
       .join("");
+    const logo = m.logoUrl || m.iconUrl || "../assets/icon.svg";
+    const name = m.name || m.title || "";
+    const author = m.authors || m.author || (isMr ? "Modrinth" : "CurseForge");
+    const dlCount = m.downloadCount ?? m.downloads ?? 0;
+    const summary = m.summary || m.description || "";
     card.innerHTML = `
       <div class="cf-card-head">
-        <img class="cf-logo" src="${esc(m.logoUrl || "../assets/icon.svg")}" alt="" />
+        <img class="cf-logo" src="${esc(logo)}" alt="" />
         <div class="cf-meta">
-          <div class="cf-title" title="${esc(m.name)}">${esc(m.name)}</div>
-          <div class="cf-author">${esc(m.authors || "CurseForge")} • ↓ ${formatDownloads(m.downloadCount)}</div>
+          <div class="cf-title" title="${esc(name)}">${esc(name)}</div>
+          <div class="cf-author">${esc(author)} • ↓ ${formatDownloads(dlCount)}</div>
         </div>
       </div>
-      <div class="cf-summary">${esc(m.summary)}</div>
+      <div class="cf-summary">${esc(summary)}</div>
       <div class="ver-tags">${loadersHtml}</div>
       <div class="cf-card-footer">
         <button class="ghost-btn" data-act="files">Файлы</button>
@@ -952,16 +969,24 @@ function renderCfModsGrid() {
         state.cfBusy = true;
         renderCfModsGrid();
         document.getElementById("progressText").textContent = `Подготовка ${t.profileName}...`;
-        bridge.installCurseForgeMod(t.profileName, m.id, 0, t.mcVer, t.loader, t.autoCreate, state.cfClassId);
+        if (isMr && bridge.installModrinthItem) {
+          bridge.installModrinthItem(t.profileName, String(m.id), "", t.mcVer, t.loader, _cfClassToMrType(state.cfClassId));
+        } else {
+          bridge.installCurseForgeMod(t.profileName, m.id, 0, t.mcVer, t.loader, t.autoCreate, state.cfClassId);
+        }
       };
     }
     card.querySelector('[data-act="files"]').onclick = () => {
       const t = resolveInstallTarget();
-      state.cfFilesMode = "mods";
-      document.getElementById("cfFilesModalTitle").textContent = `${m.name} (${t.mcVer})`;
+      state.cfFilesMode = isMr ? "modrinth" : "mods";
+      document.getElementById("cfFilesModalTitle").textContent = `${name} (${t.mcVer})`;
       document.getElementById("cfFilesList").innerHTML = `<div class="empty-hint">Загрузка списка файлов...</div>`;
       document.getElementById("cfFilesModal").classList.remove("hidden");
-      bridge.getCurseForgeFiles(m.id, t.mcVer, state.cfClassId === 6 ? t.loader : "", state.cfClassId);
+      if (isMr && bridge.getModrinthVersions) {
+        bridge.getModrinthVersions(String(m.id), t.mcVer, state.cfClassId === 6 ? t.loader : "", _cfClassToMrType(state.cfClassId));
+      } else {
+        bridge.getCurseForgeFiles(m.id, t.mcVer, state.cfClassId === 6 ? t.loader : "", state.cfClassId);
+      }
     };
     grid.appendChild(card);
   });
@@ -1332,6 +1357,55 @@ function wireEvents() {
     bridge.saveConfig(JSON.stringify({ customJavaPath: "" }));
   };
 
+  // Adoptium Java auto-install
+  [8, 17, 21].forEach((major) => {
+    const btn = document.getElementById(`installJava${major}Btn`);
+    if (btn) {
+      btn.onclick = () => {
+        const lbl = document.getElementById("javaStatusLabel");
+        if (lbl) lbl.textContent = `Подготовка загрузки Java ${major}...`;
+        btn.disabled = true;
+        bridge?.installJava(major);
+      };
+    }
+  });
+
+  // Clear cache
+  const clearCacheBtn = document.getElementById("clearCacheBtn");
+  if (clearCacheBtn) {
+    clearCacheBtn.onclick = () => {
+      bridge?.clearLauncherCache((raw) => {
+        const res = JSON.parse(raw);
+        const lbl = document.getElementById("cacheStatusLabel");
+        if (res.ok) {
+          const msg = `Очищено: ${res.freedMb} МБ (${res.removedItems} файлов)`;
+          if (lbl) lbl.textContent = msg;
+          toast(msg);
+        } else {
+          toast(res.error || "Ошибка очистки кэша", true);
+        }
+      });
+    };
+  }
+
+  // Crash Report Modal
+  const closeCrashModal = () => document.getElementById("crashModal")?.classList.add("hidden");
+  document.getElementById("closeCrashModalBtn")?.addEventListener("click", closeCrashModal);
+  document.getElementById("dismissCrashModalBtn")?.addEventListener("click", closeCrashModal);
+  document.getElementById("openCrashLogBtn")?.addEventListener("click", () => {
+    if (state.lastCrashPath) bridge?.openFolder(state.lastCrashPath);
+  });
+
+  // Modrinth / CurseForge source tabs
+  document.querySelectorAll("#cfSourceTabs .filter-pill").forEach((btn) => {
+    btn.onclick = () => {
+      document.querySelectorAll("#cfSourceTabs .filter-pill").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.cfSource = btn.dataset.source || "curseforge";
+      runCfSearch(0);
+    };
+  });
+
   // GitHub Updater
   document.getElementById("checkUpdatesBtn").onclick = () => {
     const repo = document.getElementById("githubRepoInput").value.trim();
@@ -1644,6 +1718,120 @@ function initBridge() {
         toast(res.error || "Ошибка обновления", true);
       }
     });
+
+    if (bridge.javaInstallProgress) {
+      bridge.javaInstallProgress.connect((msg, pct) => {
+        const lbl = document.getElementById("javaStatusLabel");
+        if (lbl) lbl.textContent = `${msg} (${pct}%)`;
+        document.getElementById("progressText").textContent = msg;
+        document.getElementById("progressPct").textContent = `${pct}%`;
+        document.getElementById("progressFill").style.width = `${pct}%`;
+      });
+    }
+
+    if (bridge.javaInstallFinished) {
+      bridge.javaInstallFinished.connect((raw) => {
+        const res = JSON.parse(raw);
+        [8, 17, 21].forEach((m) => {
+          const btn = document.getElementById(`installJava${m}Btn`);
+          if (btn) btn.disabled = false;
+        });
+        const lbl = document.getElementById("javaStatusLabel");
+        if (res.ok) {
+          state.javaRuntimes = res.javaRuntimes || state.javaRuntimes;
+          if (lbl) lbl.textContent = `Установлена Java ${res.major} (${res.versionName})`;
+          toast(`Java ${res.major} успешно установлена!`);
+        } else {
+          if (lbl) lbl.textContent = `Ошибка установки Java: ${res.error}`;
+          toast(res.error || "Ошибка установки Java", true);
+        }
+      });
+    }
+
+    if (bridge.crashReportReady) {
+      bridge.crashReportReady.connect((raw) => {
+        const rep = JSON.parse(raw);
+        if (!rep.ok) return;
+        state.lastCrashPath = rep.sourcePath || "";
+        document.getElementById("crashModalTitle").textContent = rep.title || "Игра завершилась с ошибкой";
+        document.getElementById("crashModalSummary").textContent = rep.summary || "";
+        document.getElementById("crashModalHint").textContent = rep.hint || "";
+        document.getElementById("crashExcerptBox").textContent = rep.excerpt || "Лог пуст или недоступен.";
+        const openBtn = document.getElementById("openCrashLogBtn");
+        if (openBtn) openBtn.disabled = !state.lastCrashPath;
+        document.getElementById("crashModal")?.classList.remove("hidden");
+      });
+    }
+
+    if (bridge.mrSearchResult) {
+      bridge.mrSearchResult.connect((raw) => {
+        const res = JSON.parse(raw);
+        if (state.cfSource !== "modrinth") return;
+        if (!res.ok) {
+          document.getElementById("cfModsGrid").innerHTML = `<div class="empty-hint">Ошибка Modrinth: ${esc(res.error)}</div>`;
+          return;
+        }
+        state.cfMods = res.items || [];
+        renderCfModsGrid();
+        const prevBtn = document.getElementById("cfPrevBtn");
+        const nextBtn = document.getElementById("cfNextBtn");
+        if (prevBtn) prevBtn.disabled = (state.cfIndex || 0) <= 0;
+        if (nextBtn) nextBtn.disabled = (state.cfIndex || 0) + 24 >= (res.totalHits || 0);
+      });
+    }
+
+    if (bridge.mrVersionsResult) {
+      bridge.mrVersionsResult.connect((raw) => {
+        const res = JSON.parse(raw);
+        const list = document.getElementById("cfFilesList");
+        if (!res.ok) {
+          list.innerHTML = `<div class="empty-hint">Ошибка Modrinth: ${esc(res.error)}</div>`;
+          return;
+        }
+        const versions = res.versions || [];
+        if (!versions.length) {
+          list.innerHTML = `<div class="empty-hint">Совместимых файлов не найдено</div>`;
+          return;
+        }
+        list.innerHTML = "";
+        versions.forEach((v) => {
+          const row = document.createElement("div");
+          row.className = "content-row";
+          row.innerHTML = `
+            <div class="content-meta">
+              <div class="content-name">${esc(v.fileName || v.name)}</div>
+              <div class="muted-text">${esc(v.versionNumber)} • ${esc((v.loaders || []).join(", "))}</div>
+            </div>
+            <button class="primary-btn">Установить</button>
+          `;
+          row.querySelector("button").onclick = () => {
+            const t = resolveInstallTarget();
+            state.cfBusy = true;
+            document.getElementById("cfFilesModal").classList.add("hidden");
+            document.getElementById("progressText").textContent = `Установка ${v.fileName}...`;
+            bridge.installModrinthItem(t.profileName, String(res.projectId), String(v.id), t.mcVer, t.loader, _cfClassToMrType(state.cfClassId));
+          };
+          list.appendChild(row);
+        });
+      });
+    }
+
+    if (bridge.mrInstallFinished) {
+      bridge.mrInstallFinished.connect((raw) => {
+        state.cfBusy = false;
+        const res = JSON.parse(raw);
+        if (res.ok) {
+          if (res.versions) {
+            state.versions = res.versions;
+            renderVersionsList?.();
+          }
+          toast(`Установлено (Modrinth): ${res.fileName}`);
+        } else {
+          toast(res.error || "Ошибка установки с Modrinth", true);
+        }
+        renderCfModsGrid();
+      });
+    }
 
     bridge.cfMcVersionsResult.connect((raw) => {
       const res = JSON.parse(raw);
