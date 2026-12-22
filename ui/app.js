@@ -29,7 +29,7 @@ const state = {
   activeInstall: null,
   editingVersionId: "",
   installedCf: { cfIds: [], cfFileIds: {}, modIds: [], fileTokens: [], items: [] },
-  appVersion: "1.4.2",
+  appVersion: "1.4.3",
   latestUpdate: null,
   updateManualTriggered: false,
 };
@@ -1521,7 +1521,7 @@ function wireEvents() {
   };
 
   // Adoptium Java auto-install
-  [8, 17, 21].forEach((major) => {
+  [8, 17, 21, 25].forEach((major) => {
     const btn = document.getElementById(`installJava${major}Btn`);
     if (btn) {
       btn.onclick = () => {
@@ -1897,7 +1897,7 @@ function initBridge() {
     if (bridge.javaInstallFinished) {
       bridge.javaInstallFinished.connect((raw) => {
         const res = JSON.parse(raw);
-        [8, 17, 21].forEach((m) => {
+        [8, 17, 21, 25].forEach((m) => {
           const btn = document.getElementById(`installJava${m}Btn`);
           if (btn) btn.disabled = false;
         });
