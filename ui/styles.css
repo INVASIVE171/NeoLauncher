@@ -1453,6 +1453,53 @@ input:checked + .switch::after {
   font-weight: 500;
 }
 
+/* Mod Install Queue Bar */
+.cf-queue-bar {
+  padding: 10px 14px;
+  gap: 8px;
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border-strong));
+}
+.cf-queue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cf-queue-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+.cf-queue-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.queue-chip {
+  font-size: 11.5px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+.queue-chip.active {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: var(--accent-glow);
+}
+.queued-btn {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border-strong));
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elevated));
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: default;
+}
+
 .cf-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));

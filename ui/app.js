@@ -25,9 +25,11 @@ const state = {
   installedModpacks: {},
   cfFilesMode: "mods",
   cfBusy: false,
+  installQueue: [],
+  activeInstall: null,
   editingVersionId: "",
   installedCf: { cfIds: [], cfFileIds: {}, modIds: [], fileTokens: [], items: [] },
-  appVersion: "1.3.0",
+  appVersion: "1.4.2",
   latestUpdate: null,
   updateManualTriggered: false,
 };
@@ -736,6 +738,135 @@ function formatDownloads(num) {
   return String(num);
 }
 
+function _ensureSelectOption(sel, value) {
+  if (!sel || !value) return;
+  if (!Array.from(sel.options).some((o) => o.value === value)) {
+    const opt = document.createElement("option");
+    opt.value = value;
+    opt.textContent = value;
+    sel.prepend(opt);
+  }
+  sel.value = value;
+}
+
+function syncCfFiltersFromTarget(verObj) {
+  if (!verObj) return;
+  const mcSel = document.getElementById("cfMcVersionSelect");
+  const loaderSel = document.getElementById("cfLoaderSelect");
+  if (verObj.baseVersion) _ensureSelectOption(mcSel, verObj.baseVersion);
+  const l = (verObj.loader || "").toLowerCase();
+  if (loaderSel && ["fabric", "quilt", "neoforge", "forge"].includes(l)) {
+    loaderSel.value = l;
+  }
+}
+
+function _queueKey(source, modId, fileId, profileName) {
+  return `${source}:${modId}:${fileId || 0}:${profileName}`;
+}
+
+function _getQueueStateForMod(source, modId, profileName) {
+  if (
+    state.activeInstall &&
+    state.activeInstall.source === source &&
+    String(state.activeInstall.modId) === String(modId) &&
+    state.activeInstall.profileName === profileName
+  ) {
+    return { status: "active", pos: 0 };
+  }
+  const idx = state.installQueue.findIndex(
+    (q) => q.source === source && String(q.modId) === String(modId) && q.profileName === profileName
+  );
+  if (idx >= 0) return { status: "queued", pos: idx + 1 };
+  return { status: "idle", pos: 0 };
+}
+
+function renderQueueBar() {
+  const bar = document.getElementById("cfQueueBar");
+  const titleEl = document.getElementById("cfQueueTitle");
+  const itemsEl = document.getElementById("cfQueueItems");
+  if (!bar || !titleEl || !itemsEl) return;
+
+  const total = (state.activeInstall ? 1 : 0) + state.installQueue.length;
+  if (!total) {
+    bar.classList.add("hidden");
+    itemsEl.innerHTML = "";
+    return;
+  }
+  bar.classList.remove("hidden");
+  titleEl.textContent = state.installQueue.length
+    ? `Установка: 1 активная • в очереди: ${state.installQueue.length}`
+    : "Установка мода...";
+
+  const chips = [];
+  if (state.activeInstall) {
+    chips.push(`<span class="queue-chip active">⏳ ${esc(state.activeInstall.name)} (${esc(state.activeInstall.profileName)})</span>`);
+  }
+  state.installQueue.forEach((q, i) => {
+    chips.push(`<span class="queue-chip">#${i + 1} ${esc(q.name)}</span>`);
+  });
+  itemsEl.innerHTML = chips.join("");
+}
+
+function processNextInQueue() {
+  if (state.activeInstall || !state.installQueue.length || !bridge) {
+    renderQueueBar();
+    return;
+  }
+  const next = state.installQueue.shift();
+  state.activeInstall = next;
+  state.cfBusy = true;
+  document.getElementById("progressText").textContent = `Установка ${next.name} → ${next.profileName}...`;
+  renderQueueBar();
+  renderCfModsGrid();
+
+  if (next.source === "modrinth" && bridge.installModrinthItem) {
+    bridge.installModrinthItem(
+      next.profileName,
+      String(next.modId),
+      next.fileId ? String(next.fileId) : "",
+      next.mcVer,
+      next.loader,
+      next.mrType || _cfClassToMrType(next.classId || 6)
+    );
+  } else {
+    bridge.installCurseForgeMod(
+      next.profileName,
+      Number(next.modId),
+      Number(next.fileId || 0),
+      next.mcVer,
+      next.loader,
+      Boolean(next.autoCreate),
+      Number(next.classId || 6)
+    );
+  }
+}
+
+function enqueueModInstall(item) {
+  const key = _queueKey(item.source, item.modId, item.fileId, item.profileName);
+  const existsActive =
+    state.activeInstall &&
+    _queueKey(
+      state.activeInstall.source,
+      state.activeInstall.modId,
+      state.activeInstall.fileId,
+      state.activeInstall.profileName
+    ) === key;
+  const existsQueued = state.installQueue.some(
+    (q) => _queueKey(q.source, q.modId, q.fileId, q.profileName) === key
+  );
+  if (existsActive || existsQueued) {
+    toast(`«${item.name}» уже в очереди`);
+    return;
+  }
+  state.installQueue.push(item);
+  if (state.activeInstall) {
+    toast(`Добавлено в очередь (#${state.installQueue.length}): ${item.name}`);
+  }
+  renderQueueBar();
+  renderCfModsGrid();
+  processNextInQueue();
+}
+
 function populateMcVersionDropdowns() {
   const installedBase = state.versions.map((v) => v.baseVersion).filter(Boolean);
   const all = Array.from(new Set([...state.mcReleaseVersions, ...installedBase]));
@@ -744,6 +875,13 @@ function populateMcVersionDropdowns() {
   const curCf = cfSel.value || "1.21.1";
   cfSel.innerHTML = all.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
   if (all.includes(curCf)) cfSel.value = curCf;
+
+  // Always keep MC version & loader synced with selected target profile
+  const targetVal = document.getElementById("cfTargetSelect")?.value;
+  if (targetVal && targetVal !== "__auto__") {
+    const targetVer = state.versions.find((v) => v.id === targetVal);
+    if (targetVer) syncCfFiltersFromTarget(targetVer);
+  }
 
   const npSel = document.getElementById("newProfileMcSelect");
   const curNp = npSel.value || "1.21.1";
@@ -824,15 +962,14 @@ function populateCfTargetSelect() {
   sel.innerHTML = html;
   if (prev && (prev === "__auto__" || state.versions.some((v) => v.id === prev))) {
     sel.value = prev;
+    if (prev !== "__auto__") {
+      syncCfFiltersFromTarget(state.versions.find((v) => v.id === prev));
+    }
   } else {
     const curVer = getSelectedVersionObj();
     sel.value = curVer ? curVer.id : "__auto__";
     if (curVer) {
-      if (curVer.baseVersion) document.getElementById("cfMcVersionSelect").value = curVer.baseVersion;
-      const l = (curVer.loader || "").toLowerCase();
-      if (["fabric", "quilt", "neoforge", "forge"].includes(l)) {
-        document.getElementById("cfLoaderSelect").value = l;
-      }
+      syncCfFiltersFromTarget(curVer);
     }
   }
 }
@@ -942,6 +1079,8 @@ function renderCfModsGrid() {
     const card = document.createElement("div");
     card.className = "cf-card";
     const installed = !isMr && isModInstalledInTarget(m);
+    const curTarget = resolveInstallTarget();
+    const qState = _getQueueStateForMod(isMr ? "modrinth" : "curseforge", m.id, curTarget.profileName);
     const loadersHtml = (m.loaders || m.categories || [])
       .slice(0, 3)
       .map((l) => {
@@ -974,23 +1113,30 @@ function renderCfModsGrid() {
         ${
           installed
             ? `<button class="installed-btn" style="flex:1" data-act="install" disabled>✓ Установлено</button>`
-            : `<button class="primary-btn" style="flex:1" data-act="install" ${state.cfBusy ? "disabled" : ""}>Установить</button>`
+            : qState.status === "active"
+            ? `<button class="queued-btn" style="flex:1" data-act="install" disabled>⏳ Установка...</button>`
+            : qState.status === "queued"
+            ? `<button class="queued-btn" style="flex:1" data-act="install" disabled>В очереди (#${qState.pos})</button>`
+            : `<button class="primary-btn" style="flex:1" data-act="install">${state.activeInstall ? "+ В очередь" : "Установить"}</button>`
         }
       </div>
     `;
     const installBtn = card.querySelector('[data-act="install"]');
-    if (installBtn && !installed) {
+    if (installBtn && !installed && qState.status === "idle") {
       installBtn.onclick = () => {
-        if (state.cfBusy) return;
         const t = resolveInstallTarget();
-        state.cfBusy = true;
-        renderCfModsGrid();
-        document.getElementById("progressText").textContent = `Подготовка ${t.profileName}...`;
-        if (isMr && bridge.installModrinthItem) {
-          bridge.installModrinthItem(t.profileName, String(m.id), "", t.mcVer, t.loader, _cfClassToMrType(state.cfClassId));
-        } else {
-          bridge.installCurseForgeMod(t.profileName, m.id, 0, t.mcVer, t.loader, t.autoCreate, state.cfClassId);
-        }
+        enqueueModInstall({
+          source: isMr ? "modrinth" : "curseforge",
+          modId: m.id,
+          fileId: 0,
+          name: name || String(m.id),
+          profileName: t.profileName,
+          mcVer: t.mcVer,
+          loader: t.loader,
+          autoCreate: t.autoCreate,
+          classId: state.cfClassId,
+          mrType: _cfClassToMrType(state.cfClassId),
+        });
       };
     }
     card.querySelector('[data-act="files"]').onclick = () => {
@@ -1499,17 +1645,19 @@ function wireEvents() {
     if (val !== "__auto__") {
       const v = state.versions.find((x) => x.id === val);
       if (v) {
-        if (v.baseVersion) document.getElementById("cfMcVersionSelect").value = v.baseVersion;
-        const l = (v.loader || "").toLowerCase();
-        if (["fabric", "quilt", "neoforge", "forge"].includes(l)) {
-          document.getElementById("cfLoaderSelect").value = l;
-        }
+        syncCfFiltersFromTarget(v);
         refreshInstalledCfState(() => runCfSearch(0));
         return;
       }
     }
     refreshInstalledCfState(() => renderCfModsGrid());
   };
+  document.getElementById("cfQueueClearBtn")?.addEventListener("click", () => {
+    state.installQueue = [];
+    renderQueueBar();
+    renderCfModsGrid();
+    toast("Очередь очищена");
+  });
   // CurseForge Categories & Installed Summary
   document.getElementById("cfInstalledSummaryBtn").onclick = () => {
     const t = resolveInstallTarget();
@@ -1823,10 +1971,19 @@ function initBridge() {
           `;
           row.querySelector("button").onclick = () => {
             const t = resolveInstallTarget();
-            state.cfBusy = true;
             document.getElementById("cfFilesModal").classList.add("hidden");
-            document.getElementById("progressText").textContent = `Установка ${v.fileName}...`;
-            bridge.installModrinthItem(t.profileName, String(res.projectId), String(v.id), t.mcVer, t.loader, _cfClassToMrType(state.cfClassId));
+            enqueueModInstall({
+              source: "modrinth",
+              modId: String(res.projectId),
+              fileId: String(v.id),
+              name: v.fileName || v.name || String(res.projectId),
+              profileName: t.profileName,
+              mcVer: t.mcVer,
+              loader: t.loader,
+              autoCreate: false,
+              classId: state.cfClassId,
+              mrType: _cfClassToMrType(state.cfClassId),
+            });
           };
           list.appendChild(row);
         });
@@ -1835,6 +1992,7 @@ function initBridge() {
 
     if (bridge.mrInstallFinished) {
       bridge.mrInstallFinished.connect((raw) => {
+        state.activeInstall = null;
         state.cfBusy = false;
         const res = JSON.parse(raw);
         if (res.ok) {
@@ -1846,7 +2004,9 @@ function initBridge() {
         } else {
           toast(res.error || "Ошибка установки с Modrinth", true);
         }
+        renderQueueBar();
         renderCfModsGrid();
+        processNextInQueue();
       });
     }
 
@@ -1921,8 +2081,17 @@ function initBridge() {
               bridge.installCurseForgeModpack(res.modId, f.id, packName, mcVer, loader);
             } else {
               const t = resolveInstallTarget();
-              renderCfModsGrid();
-              bridge.installCurseForgeMod(t.profileName, res.modId, f.id, t.mcVer, t.loader, t.autoCreate, state.cfClassId);
+              enqueueModInstall({
+                source: "curseforge",
+                modId: res.modId,
+                fileId: f.id,
+                name: f.displayName || f.fileName || String(res.modId),
+                profileName: t.profileName,
+                mcVer: t.mcVer,
+                loader: t.loader,
+                autoCreate: t.autoCreate,
+                classId: state.cfClassId,
+              });
             }
           };
         }
@@ -1954,14 +2123,17 @@ function initBridge() {
     });
 
     bridge.cfInstallFinished.connect((raw) => {
+      state.activeInstall = null;
       state.cfBusy = false;
       const res = JSON.parse(raw);
-      renderCfModsGrid();
       if (!res.ok) {
         document.getElementById("progressText").textContent = "Ошибка установки";
         document.getElementById("progressFill").style.width = "0%";
         document.getElementById("progressPct").textContent = "";
         toast(res.error || "Ошибка установки мода", true);
+        renderQueueBar();
+        renderCfModsGrid();
+        processNextInQueue();
         return;
       }
       state.versions = res.versions || state.versions;
@@ -1969,10 +2141,12 @@ function initBridge() {
       populateCfTargetSelect();
       document.getElementById("cfTargetSelect").value = res.profileName;
       if (res.installed) applyInstalledCfPayload(res.installed);
+      renderQueueBar();
       renderCfModsGrid();
       renderVersionsGrid();
       renderHeroAndDock();
       toast(`Установлено в «${res.profileName}»: ${(res.installedFiles || []).join(", ")}`);
+      processNextInQueue();
     });
 
     bridge.cfModpackInstallFinished.connect((raw) => {
