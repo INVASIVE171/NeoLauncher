@@ -11,7 +11,7 @@ from urllib.request import Request, urlopen
 
 
 MODRINTH_API_BASE = "https://api.modrinth.com/v2"
-USER_AGENT = "INVASIVE171/NeoLauncher/1.4.1 (github.com/INVASIVE171/NeoLauncher)"
+USER_AGENT = "INVASIVE171/NeoLauncher/1.4.2 (github.com/INVASIVE171/NeoLauncher)"
 
 PROJECT_TYPE_TO_FOLDER = {
     "mod": "mods",
