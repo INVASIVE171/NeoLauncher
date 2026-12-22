@@ -11,7 +11,7 @@ from urllib.request import Request, urlopen
 
 
 MODRINTH_API_BASE = "https://api.modrinth.com/v2"
-USER_AGENT = "INVASIVE171/NeoLauncher/1.4.2 (github.com/INVASIVE171/NeoLauncher)"
+USER_AGENT = "INVASIVE171/NeoLauncher/1.4.3 (github.com/INVASIVE171/NeoLauncher)"
 
 PROJECT_TYPE_TO_FOLDER = {
     "mod": "mods",
@@ -27,12 +27,29 @@ def _mr_get_json(url: str, timeout: int = 18) -> Any:
 
 
 def _download_file(url: str, dest: Path, timeout: int = 45) -> None:
+    import ssl
+    import subprocess
+
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(f"{dest.name}.{os.getpid()}.part")
     try:
         req = Request(url, headers={"User-Agent": USER_AGENT})
-        with urlopen(req, timeout=timeout) as resp, open(part, "wb") as out:
-            shutil.copyfileobj(resp, out)
+        try:
+            with urlopen(req, timeout=timeout) as resp, open(part, "wb") as out:
+                shutil.copyfileobj(resp, out)
+        except Exception as exc:
+            err_s = str(exc)
+            if "CERTIFICATE_VERIFY_FAILED" in err_s or isinstance(exc, ssl.SSLError):
+                # Fallback to Windows curl.exe (uses native Schannel cert store)
+                part.unlink(missing_ok=True)
+                subprocess.run(
+                    ["curl.exe", "-fsSL", "-A", USER_AGENT, "-o", str(part), url],
+                    check=True,
+                    timeout=timeout,
+                    creationflags=0x08000000 if os.name == "nt" else 0,
+                )
+            else:
+                raise
         os.replace(part, dest)
     except Exception:
         part.unlink(missing_ok=True)

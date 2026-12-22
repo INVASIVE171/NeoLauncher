@@ -263,6 +263,7 @@ class LauncherEngine:
 
         self.game_process: Optional[subprocess.Popen[str]] = None
         self.game_version_running: Optional[str] = None
+        self._last_launch_logs: list[str] = []
         self._lock = threading.Lock()
 
     def _load_or_init_config(self) -> dict[str, Any]:
@@ -728,20 +729,59 @@ class LauncherEngine:
                 break
         return runtimes
 
-    def _find_java_for_version(self, vjson: dict[str, Any], prefer_console: bool = True) -> str:
+    def _find_java_for_version(
+        self,
+        vjson: dict[str, Any],
+        prefer_console: bool = True,
+        on_progress: Optional[Callable[[str, int], None]] = None,
+        on_log: Optional[Callable[[str], None]] = None,
+    ) -> str:
         custom = (self.config.get("customJavaPath") or "").strip()
         if custom and Path(custom).exists():
             return custom
 
         exe_name = "java.exe" if prefer_console else "javaw.exe"
-        comp = (vjson.get("javaVersion") or {}).get("component")
+        java_info = vjson.get("javaVersion") or {}
+        comp = java_info.get("component")
+        req_major = int(java_info.get("majorVersion") or 0)
+
+        # 1. Exact Mojang runtime component match
         if comp:
             comp_dir = self.mc_dir / "runtime" / comp
             if comp_dir.exists():
                 for cand in comp_dir.rglob(exe_name):
                     return str(cand)
 
-        # Fallback: pick any runtime in .minecraft/runtime
+        # 2. Exact Eclipse Temurin major version match
+        if req_major:
+            temurin_dir = self.mc_dir / "runtime" / f"temurin-{req_major}"
+            if temurin_dir.exists():
+                for cand in temurin_dir.rglob(exe_name):
+                    return str(cand)
+
+        # 3. Auto-download required Java major version from Adoptium (all-in-one experience!)
+        if req_major in (8, 17, 21, 25):
+            if on_log:
+                on_log(f"[NeoLauncher] Java {req_major} не найдена — автоматическая загрузка Eclipse Temurin {req_major}...")
+            try:
+                from java_service import ensure_java_for_major
+
+                def _java_prog(msg: str, pct: int) -> None:
+                    if on_progress:
+                        # Map 0..100% into 8..12% range of launch progress
+                        on_progress(msg, min(12, 8 + int((pct / 100.0) * 4)))
+
+                return ensure_java_for_major(
+                    self.mc_dir,
+                    req_major,
+                    prefer_console=prefer_console,
+                    on_progress=_java_prog,
+                )
+            except Exception as exc:
+                if on_log:
+                    on_log(f"[NeoLauncher][WARN] Не удалось автозагрузить Java {req_major}: {exc}")
+
+        # 4. Fallback: any runtime in .minecraft/runtime
         rt_root = self.mc_dir / "runtime"
         if rt_root.exists():
             for cand in rt_root.rglob(exe_name):
@@ -755,10 +795,19 @@ class LauncherEngine:
         found = shutil.which("java")
         if found:
             return found
-        raise FileNotFoundError("Не найдена Java (runtime). Укажите путь к java.exe в настройках.")
+        raise FileNotFoundError(
+            f"Не найдена Java {req_major or ''}. Установите нужную версию в Настройках или укажите путь к java.exe."
+        )
 
     def _merge_version_json(self, version_id: str) -> dict[str, Any]:
         v_path = self.mc_dir / "versions" / version_id / f"{version_id}.json"
+        if not v_path.exists():
+            try:
+                from curseforge_service import ensure_vanilla_json
+
+                ensure_vanilla_json(self.mc_dir, version_id)
+            except Exception:
+                pass
         vjson = json.loads(v_path.read_text(encoding="utf-8"))
         parent_id = vjson.get("inheritsFrom")
         if not parent_id:
@@ -793,7 +842,7 @@ class LauncherEngine:
         expected = (expected_sha1 or "").strip().lower()
         for attempt in range(1, max(1, retries) + 1):
             try:
-                req = Request(url, headers={"User-Agent": "NeoLauncher/1.4.2"})
+                req = Request(url, headers={"User-Agent": "NeoLauncher/1.4.3"})
                 hasher = hashlib.sha1() if expected else None
                 with urlopen(req, timeout=timeout) as resp, open(part, "wb") as out:
                     while True:
@@ -917,7 +966,12 @@ class LauncherEngine:
                     except Exception as exc:
                         on_log(f"[NeoLauncher][WARN] Проверка требований: {exc}")
 
-                java_exe = self._find_java_for_version(vjson, prefer_console=True)
+                java_exe = self._find_java_for_version(
+                    vjson,
+                    prefer_console=True,
+                    on_progress=on_progress,
+                    on_log=on_log,
+                )
                 on_log(f"[NeoLauncher] Используется Java: {java_exe}")
 
                 # Ensure client jar exists
@@ -1221,11 +1275,16 @@ class LauncherEngine:
                 )
                 self.game_process = proc
                 self.game_version_running = version_id
+                self._last_launch_logs = []
                 on_progress(f"Игра запущена ({version_id})", 100)
 
                 if proc.stdout:
                     for line in proc.stdout:
-                        on_log(line.rstrip("\r\n"))
+                        clean_line = line.rstrip("\r\n")
+                        self._last_launch_logs.append(clean_line)
+                        if len(self._last_launch_logs) > 250:
+                            self._last_launch_logs = self._last_launch_logs[-250:]
+                        on_log(clean_line)
 
                 code = proc.wait()
                 self.game_process = None
@@ -1235,6 +1294,7 @@ class LauncherEngine:
             except Exception as exc:
                 self.game_process = None
                 self.game_version_running = None
+                self._last_launch_logs.append(f"[NeoLauncher][ERROR] {exc}")
                 on_log(f"[NeoLauncher][ERROR] {exc}")
                 on_exit(-1)
 
@@ -1317,6 +1377,10 @@ class LauncherEngine:
                 source_path = str(latest_log)
             except Exception:
                 pass
+
+        if not content and self._last_launch_logs:
+            content = "\n".join(self._last_launch_logs)
+            source_path = source_path or ""
 
         low = content.lower()
         title = f"Игра завершилась с ошибкой (код {exit_code})"

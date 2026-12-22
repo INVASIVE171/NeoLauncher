@@ -28,7 +28,7 @@ def get_adoptium_jre_info(major_version: int) -> dict[str, Any]:
         f"{ADOPTIUM_API_BASE}/assets/latest/{int(major_version)}/hotspot"
         "?architecture=x64&image_type=jre&os=windows&vendor=eclipse"
     )
-    req = Request(url, headers={"User-Agent": "NeoLauncher/1.4.2", "Accept": "application/json"})
+    req = Request(url, headers={"User-Agent": "NeoLauncher/1.4.3", "Accept": "application/json"})
     with urlopen(req, timeout=20) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     if not isinstance(data, list) or not data:
@@ -56,8 +56,8 @@ def install_adoptium_java(
             on_progress(msg, pct)
 
     major = int(major_version)
-    if major not in (8, 17, 21):
-        raise ValueError("Поддерживаются только Java 8, 17 и 21.")
+    if major not in (8, 11, 16, 17, 21, 25):
+        raise ValueError(f"Неподдерживаемая версия Java: {major}. Поддерживаются 8, 17, 21, 25.")
 
     prog(f"Поиск последней Eclipse Temurin Java {major}...", 10)
     info = get_adoptium_jre_info(major)
@@ -70,7 +70,7 @@ def install_adoptium_java(
 
     try:
         prog(f"Загрузка Java {major} ({info['versionName']})...", 20)
-        req = Request(dl_url, headers={"User-Agent": "NeoLauncher/1.4.2"})
+        req = Request(dl_url, headers={"User-Agent": "NeoLauncher/1.4.3"})
         downloaded = 0
         with urlopen(req, timeout=60) as resp, open(archive_path, "wb") as out:
             if not total_size:
@@ -119,3 +119,30 @@ def install_adoptium_java(
         }
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
+
+
+def find_installed_java_for_major(mc_dir: Path, major_version: int, prefer_console: bool = True) -> Optional[str]:
+    exe_name = "java.exe" if prefer_console else "javaw.exe"
+    target = mc_dir / "runtime" / f"temurin-{int(major_version)}"
+    if target.exists():
+        for cand in target.rglob(exe_name):
+            return str(cand)
+    return None
+
+
+def ensure_java_for_major(
+    mc_dir: Path,
+    major_version: int,
+    prefer_console: bool = True,
+    on_progress: Optional[Callable[[str, int], None]] = None,
+) -> str:
+    existing = find_installed_java_for_major(mc_dir, major_version, prefer_console=prefer_console)
+    if existing:
+        return existing
+    res = install_adoptium_java(mc_dir, major_version, on_progress=on_progress)
+    exe_path = Path(res["javaPath"])
+    if not prefer_console:
+        javaw = exe_path.with_name("javaw.exe")
+        if javaw.exists():
+            return str(javaw)
+    return str(exe_path)

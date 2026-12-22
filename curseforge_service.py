@@ -137,28 +137,34 @@ def _satisfies_single(ver: str, expr: str) -> bool:
     e = expr.strip()
     if not e or e == "*":
         return True
+    # Fabric uses trailing "-" as a lowest-prerelease bound (e.g. "~26.1-", ">=26.1-"); strip for numeric comparison
+    def _clean_bound(raw: str) -> str:
+        return raw.rstrip("-")
+
     if e.startswith(">="):
-        return _cmp_semver(ver, e[2:]) >= 0
+        return _cmp_semver(ver, _clean_bound(e[2:])) >= 0
     if e.startswith("<="):
-        return _cmp_semver(ver, e[2:]) <= 0
+        return _cmp_semver(ver, _clean_bound(e[2:])) <= 0
     if e.startswith(">"):
-        return _cmp_semver(ver, e[1:]) > 0
+        return _cmp_semver(ver, _clean_bound(e[1:])) > 0
     if e.startswith("<"):
-        return _cmp_semver(ver, e[1:]) < 0
+        return _cmp_semver(ver, _clean_bound(e[1:])) < 0
     if e.startswith("^"):
-        base = _parse_semver(e[1:])
+        b = _clean_bound(e[1:])
+        base = _parse_semver(b)
         cur = _parse_semver(ver)
-        return _cmp_semver(ver, e[1:]) >= 0 and cur[0] == base[0]
+        return _cmp_semver(ver, b) >= 0 and cur[0] == base[0]
     if e.startswith("~"):
-        base = _parse_semver(e[1:])
+        b = _clean_bound(e[1:])
+        base = _parse_semver(b)
         cur = _parse_semver(ver)
-        return _cmp_semver(ver, e[1:]) >= 0 and cur[0] == base[0] and cur[1] == base[1]
+        return _cmp_semver(ver, b) >= 0 and cur[0] == base[0] and cur[1] == base[1]
     if e.startswith("="):
-        return _cmp_semver(ver, e[1:]) == 0
+        return _cmp_semver(ver, _clean_bound(e[1:])) == 0
     if e.endswith(".x"):
         prefix = e[:-2]
         return str(ver).startswith(prefix)
-    return _cmp_semver(ver, e) == 0
+    return _cmp_semver(ver, _clean_bound(e)) == 0
 
 
 def _satisfies_constraint(ver: str, constraint: Any) -> bool:
@@ -694,7 +700,7 @@ def get_installed_cf_items(mc_dir: Path, profile_name: str) -> dict[str, Any]:
     file_tokens: set[str] = set()
     mods_dir = game_dir / "mods"
     if mods_dir.exists():
-        scan = scan_mods_requirements(mods_dir)
+        scan = scan_mods_requirements(mods_dir, mc_version=mc_version)
         for mid in scan["installedIds"].keys():
             mod_ids.add(mid)
             if mid in KNOWN_MOD_ID_TO_CF:
@@ -949,11 +955,14 @@ def _inspect_zip_mod(
                 pass
 
 
-def scan_mods_requirements(mods_dir: Path) -> dict[str, Any]:
+def scan_mods_requirements(mods_dir: Path, mc_version: str = "") -> dict[str, Any]:
     installed_ids: dict[str, str] = {}
     all_depends: list[tuple[str, Any]] = []
     fabricloader_reqs: list[Any] = []
     quilt_loader_reqs: list[Any] = []
+    mc_mismatches: list[tuple[str, str]] = []
+    breaks_conflicts: list[tuple[str, str, Any]] = []
+    all_breaks: list[tuple[str, dict[str, Any]]] = []
 
     if mods_dir.exists():
         for jar in mods_dir.iterdir():
@@ -961,8 +970,26 @@ def scan_mods_requirements(mods_dir: Path) -> dict[str, Any]:
                 try:
                     with zipfile.ZipFile(jar) as zf:
                         _inspect_zip_mod(zf, True, installed_ids, all_depends, fabricloader_reqs, quilt_loader_reqs)
+                        names = set(zf.namelist())
+                        if "fabric.mod.json" in names:
+                            meta = json.loads(zf.read("fabric.mod.json").decode("utf-8", errors="ignore"))
+                            mid = str(meta.get("id") or "").strip().lower()
+                            deps = meta.get("depends") or {}
+                            mc_req = deps.get("minecraft")
+                            if mid and mc_version and mc_req and not _satisfies_constraint(mc_version, mc_req):
+                                mc_mismatches.append((mid, str(mc_req)))
+                            brks = meta.get("breaks") or {}
+                            if mid and isinstance(brks, dict) and brks:
+                                all_breaks.append((mid, brks))
                 except Exception:
                     pass
+
+    for mod_id, brks in all_breaks:
+        for broken_id, constraint in brks.items():
+            b_low = str(broken_id).strip().lower()
+            inst_ver = installed_ids.get(b_low)
+            if inst_ver and _satisfies_constraint(inst_ver, constraint):
+                breaks_conflicts.append((mod_id, b_low, constraint))
 
     missing_deps: list[tuple[str, Any]] = []
     seen_missing: set[str] = set()
@@ -978,6 +1005,8 @@ def scan_mods_requirements(mods_dir: Path) -> dict[str, Any]:
         "fabricloaderReqs": fabricloader_reqs,
         "quiltLoaderReqs": quilt_loader_reqs,
         "missingDeps": missing_deps,
+        "mcMismatches": mc_mismatches,
+        "breaksConflicts": breaks_conflicts,
     }
 
 
@@ -1078,7 +1107,7 @@ def verify_and_fix_profile_requirements(
     if not mods_dir.exists():
         return {"upgradedLoader": False, "installedDeps": []}
 
-    scan = scan_mods_requirements(mods_dir)
+    scan = scan_mods_requirements(mods_dir, mc_version=mc_version)
     upgraded_loader = False
 
     # 1. Verify & auto-upgrade Fabric/Quilt loader version if mods require newer
@@ -1147,13 +1176,89 @@ def verify_and_fix_profile_requirements(
             except Exception as exc:
                 log(f"[NeoLauncher][WARN] Не удалось обновить Quilt Loader: {exc}")
 
-    # 2. Verify & auto-install missing mod dependencies declared in fabric.mod.json / quilt.mod.json
+    # 2. Verify & auto-install missing or incompatible mod dependencies declared in fabric.mod.json / quilt.mod.json
+    def _remove_old_jars_for_mod_id(target_mod_id: str, keep_filename: str) -> list[str]:
+        removed: list[str] = []
+        norm_target = target_mod_id.lower()
+        for jar in list(mods_dir.iterdir()):
+            if not (jar.is_file() and jar.name.endswith(".jar")) or jar.name == keep_filename:
+                continue
+            try:
+                with zipfile.ZipFile(jar) as zf:
+                    names = set(zf.namelist())
+                    found_id = ""
+                    if "fabric.mod.json" in names:
+                        meta = json.loads(zf.read("fabric.mod.json").decode("utf-8", errors="ignore"))
+                        found_id = str(meta.get("id") or "").lower()
+                    elif "quilt.mod.json" in names:
+                        meta = json.loads(zf.read("quilt.mod.json").decode("utf-8", errors="ignore"))
+                        found_id = str((meta.get("quilt_loader") or {}).get("id") or "").lower()
+                    if found_id == norm_target:
+                        jar.unlink(missing_ok=True)
+                        removed.append(jar.name)
+            except Exception:
+                pass
+        return removed
+
+    def _try_modrinth_dep(dep_id: str, constraint: Any) -> Optional[str]:
+        try:
+            from modrinth_service import _download_file as _mr_download, get_modrinth_versions
+
+            loaders_to_try = [loader]
+            if loader == "quilt":
+                loaders_to_try.append("fabric")
+            # Always match the profile's exact Minecraft version first so we never install e.g. 26.1.2-only jars on 26.1
+            mc_candidates = [mc_version]
+
+            for mc_cand in mc_candidates:
+                for ldr in loaders_to_try:
+                    versions = get_modrinth_versions(dep_id, mc_cand, ldr, "mod")
+                    for v in versions:
+                        vnum = str(v.get("versionNumber") or "")
+                        fname = v.get("fileName") or ""
+                        # Skip builds explicitly tagged for a different patch version (e.g. +mc26.1.2 on 26.1)
+                        m_mc_tag = re.search(r"\+mc(\d+\.\d+(?:\.\d+)?)", fname)
+                        if m_mc_tag and m_mc_tag.group(1) != mc_version:
+                            continue
+                        # Extract clean semver prefix from strings like "mc26.1-0.8.7-fabric"
+                        m_sv = re.search(r"(\d+\.\d+(?:\.\d+)?)", vnum.replace(f"mc{mc_cand}", ""))
+                        clean_ver = m_sv.group(1) if m_sv else vnum
+                        if constraint and constraint != "*" and not _satisfies_constraint(clean_ver, constraint):
+                            continue
+                        dl_url = v.get("downloadUrl") or ""
+                        if not fname or not dl_url:
+                            continue
+                        dest = mods_dir / fname
+                        if dest.exists():
+                            return fname
+                        _mr_download(dl_url, dest, timeout=45)
+                        if dest.exists():
+                            with open(dest, "rb") as fh:
+                                if fh.read(2) == b"PK":
+                                    return fname
+                            dest.unlink(missing_ok=True)
+        except Exception:
+            pass
+        return None
+
     installed_deps: list[str] = []
     if auto_download_deps and scan["missingDeps"]:
         for dep_id, constraint in scan["missingDeps"]:
             # On Quilt, quilted_fabric_api provides fabric-api
             if dep_id == "fabric-api" and loader == "quilt" and "quilted_fabric_api" in scan["installedIds"]:
                 continue
+            was_present = dep_id in scan["installedIds"]
+            action_label = "Обновление несовместимой зависимости" if was_present else "Докачка обязательной зависимости"
+
+            # Prefer Modrinth when matching exact version constraint (better semver + patch coverage)
+            mr_fname = _try_modrinth_dep(dep_id, constraint)
+            if mr_fname:
+                removed_old = _remove_old_jars_for_mod_id(dep_id, mr_fname) if was_present else []
+                extra = f" (заменено: {', '.join(removed_old)})" if removed_old else ""
+                log(f"[NeoLauncher] {action_label} {dep_id} ({constraint}) → {mr_fname}{extra}")
+                installed_deps.append(mr_fname)
+                continue
+
             cf_id = _resolve_cf_id_for_mod_slug(dep_id, mc_version, loader)
             if not cf_id:
                 continue
@@ -1162,16 +1267,28 @@ def verify_and_fix_profile_requirements(
                 if not files:
                     continue
                 files.sort(key=lambda f: (f.get("releaseType", 3), -f.get("id", 0)))
-                chosen_file = files[0]
+                chosen_file = None
+                for cand in files:
+                    if not constraint or constraint == "*":
+                        chosen_file = cand
+                        break
+                    m_sv = re.search(r"(\d+\.\d+(?:\.\d+)?)", str(cand.get("fileName") or "").replace(mc_version, ""))
+                    if m_sv and _satisfies_constraint(m_sv.group(1), constraint):
+                        chosen_file = cand
+                        break
+                if chosen_file is None:
+                    chosen_file = files[0]
                 fname = chosen_file["fileName"]
                 dest = mods_dir / fname
                 if not dest.exists():
-                    log(f"[NeoLauncher] Докачка обязательной зависимости {dep_id} ({constraint}) → {fname}")
+                    log(f"[NeoLauncher] {action_label} {dep_id} ({constraint}) → {fname}")
                     for url in _fallback_forgecdn_urls(chosen_file):
                         try:
                             _download_binary(url, dest, timeout=45)
                             with open(dest, "rb") as fh:
                                 if fh.read(2) == b"PK":
+                                    if was_present:
+                                        _remove_old_jars_for_mod_id(dep_id, fname)
                                     _record_installed_item(
                                         profile_dir,
                                         cf_id,
@@ -1187,6 +1304,22 @@ def verify_and_fix_profile_requirements(
                             dest.unlink(missing_ok=True)
             except Exception:
                 pass
+
+    # 3. Auto-replace mods built for the wrong Minecraft patch version (e.g. 26.1.2 jar on 26.1) or causing breaks conflicts
+    if auto_download_deps and (scan.get("mcMismatches") or scan.get("breaksConflicts")):
+        to_fix: dict[str, str] = {}
+        for mid, req in scan.get("mcMismatches", []):
+            to_fix[mid] = f"требует MC {req}, профиль {mc_version}"
+        for mid, broken_id, _c in scan.get("breaksConflicts", []):
+            to_fix.setdefault(mid, f"конфликт breaks с {broken_id}")
+            to_fix.setdefault(broken_id, f"конфликт breaks с {mid}")
+        for mid, reason in to_fix.items():
+            mr_fname = _try_modrinth_dep(mid, "*")
+            if mr_fname:
+                removed_old = _remove_old_jars_for_mod_id(mid, mr_fname)
+                extra = f" (заменено: {', '.join(removed_old)})" if removed_old else ""
+                log(f"[NeoLauncher] Автозамена {mid} ({reason}) → {mr_fname}{extra}")
+                installed_deps.append(mr_fname)
 
     return {"upgradedLoader": upgraded_loader, "installedDeps": installed_deps}
 
