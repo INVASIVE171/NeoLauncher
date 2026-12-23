@@ -28,7 +28,7 @@ def get_adoptium_jre_info(major_version: int) -> dict[str, Any]:
         f"{ADOPTIUM_API_BASE}/assets/latest/{int(major_version)}/hotspot"
         "?architecture=x64&image_type=jre&os=windows&vendor=eclipse"
     )
-    req = Request(url, headers={"User-Agent": "NeoLauncher/1.4.3", "Accept": "application/json"})
+    req = Request(url, headers={"User-Agent": "NeoLauncher/1.4.4", "Accept": "application/json"})
     with urlopen(req, timeout=20) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     if not isinstance(data, list) or not data:
@@ -70,7 +70,7 @@ def install_adoptium_java(
 
     try:
         prog(f"Загрузка Java {major} ({info['versionName']})...", 20)
-        req = Request(dl_url, headers={"User-Agent": "NeoLauncher/1.4.3"})
+        req = Request(dl_url, headers={"User-Agent": "NeoLauncher/1.4.4"})
         downloaded = 0
         with urlopen(req, timeout=60) as resp, open(archive_path, "wb") as out:
             if not total_size:

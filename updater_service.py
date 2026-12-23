@@ -17,7 +17,7 @@ from urllib.parse import unquote, urlparse
 from urllib.request import Request, urlopen
 
 
-APP_VERSION = "1.4.3"
+APP_VERSION = "1.4.4"
 
 
 def load_app_meta(base_dir: Path) -> dict[str, str]:
@@ -68,6 +68,37 @@ def is_newer_version(remote_ver: str, current_ver: str) -> bool:
     return (pr[0], pr[1], pr[2], pr[3]) > (pc[0], pc[1], pc[2], pc[3])
 
 
+def _curl_get_text(url: str, timeout: int = 15, accept: str = "*/*") -> tuple[str, str]:
+    """Fallback using Windows curl.exe (native Schannel cert store)."""
+    marker = "\n__NEO_FINAL_URL__:"
+    proc = subprocess.run(
+        [
+            "curl.exe",
+            "-fsSL",
+            "-A",
+            f"NeoLauncher/{APP_VERSION}",
+            "-H",
+            f"Accept: {accept}",
+            "-w",
+            f"{marker}%{{url_effective}}",
+            url,
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        creationflags=0x08000000 if os.name == "nt" else 0,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"curl failed ({proc.returncode}): {proc.stderr.strip()[:200]}")
+    out = proc.stdout
+    if marker in out:
+        body, final_url = out.rsplit(marker, 1)
+        return final_url.strip(), body
+    return url, out
+
+
 def _get_json(url: str, timeout: int = 12) -> Any:
     req = Request(
         url,
@@ -76,8 +107,16 @@ def _get_json(url: str, timeout: int = 12) -> Any:
             "Accept": "application/vnd.github+json",
         },
     )
-    with urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    try:
+        with urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except HTTPError:
+        raise
+    except Exception as exc:
+        if "CERTIFICATE_VERIFY_FAILED" in str(exc) or "SSL" in str(exc):
+            _, body = _curl_get_text(url, timeout=timeout, accept="application/vnd.github+json")
+            return json.loads(body)
+        raise
 
 
 def _get_text(url: str, timeout: int = 12) -> tuple[str, str]:
@@ -88,8 +127,19 @@ def _get_text(url: str, timeout: int = 12) -> tuple[str, str]:
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         },
     )
-    with urlopen(req, timeout=timeout) as resp:
-        return resp.geturl(), resp.read().decode("utf-8", errors="replace")
+    try:
+        with urlopen(req, timeout=timeout) as resp:
+            return resp.geturl(), resp.read().decode("utf-8", errors="replace")
+    except HTTPError:
+        raise
+    except Exception as exc:
+        if "CERTIFICATE_VERIFY_FAILED" in str(exc) or "SSL" in str(exc):
+            return _curl_get_text(
+                url,
+                timeout=timeout,
+                accept="text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            )
+        raise
 
 
 def _strip_html(raw: str) -> str:
@@ -350,8 +400,19 @@ def download_and_prepare_update(
         download_url,
         headers={"User-Agent": f"NeoLauncher/{APP_VERSION}", "Accept": "*/*"},
     )
-    with urlopen(req, timeout=60) as resp, open(dl_file, "wb") as out:
-        shutil.copyfileobj(resp, out)
+    try:
+        with urlopen(req, timeout=60) as resp, open(dl_file, "wb") as out:
+            shutil.copyfileobj(resp, out)
+    except Exception as exc:
+        if "CERTIFICATE_VERIFY_FAILED" in str(exc) or "SSL" in str(exc):
+            subprocess.run(
+                ["curl.exe", "-fsSL", "-A", f"NeoLauncher/{APP_VERSION}", "-o", str(dl_file), download_url],
+                check=True,
+                timeout=60,
+                creationflags=0x08000000 if os.name == "nt" else 0,
+            )
+        else:
+            raise
 
     if expected_sha256:
         prog("Проверка целостности SHA256...", 45)
@@ -384,6 +445,7 @@ def download_and_prepare_update(
             "curseforge_service.py",
             "modrinth_service.py",
             "java_service.py",
+            "ssl_helper.py",
             "updater_service.py",
             "app_meta.json",
         )

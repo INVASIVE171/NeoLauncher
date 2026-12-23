@@ -7,6 +7,10 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from ssl_helper import install_windows_ssl_certs
+
+install_windows_ssl_certs()
+
 from PySide6.QtCore import QObject, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QColor, QDesktopServices, QIcon
 from PySide6.QtWebChannel import QWebChannel

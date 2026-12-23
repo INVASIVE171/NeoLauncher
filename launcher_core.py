@@ -842,7 +842,7 @@ class LauncherEngine:
         expected = (expected_sha1 or "").strip().lower()
         for attempt in range(1, max(1, retries) + 1):
             try:
-                req = Request(url, headers={"User-Agent": "NeoLauncher/1.4.3"})
+                req = Request(url, headers={"User-Agent": "NeoLauncher/1.4.4"})
                 hasher = hashlib.sha1() if expected else None
                 with urlopen(req, timeout=timeout) as resp, open(part, "wb") as out:
                     while True:
