@@ -29,7 +29,7 @@ const state = {
   activeInstall: null,
   editingVersionId: "",
   installedCf: { cfIds: [], cfFileIds: {}, modIds: [], fileTokens: [], items: [] },
-  appVersion: "1.4.3",
+  appVersion: "1.4.4",
   latestUpdate: null,
   updateManualTriggered: false,
 };
